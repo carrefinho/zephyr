@@ -1282,7 +1282,15 @@ static void conn_subrate_transition_schedule(struct ll_conn *conn,
 		return;
 	}
 	ctx->data.subrate.indication_sent |= done->subrate_ind_sent;
-	if (!ctx->data.subrate.indication_sent || done->is_aborted) {
+	if (done->is_aborted) {
+		return;
+	}
+	if (!ctx->data.subrate.indication_sent) {
+		/* The pending indication has not opened the new schedule yet. */
+		if (conn->subrate.factor > 1U) {
+			lll->latency_event = conn_subrate_latency_event(conn, done->has_nonempty_pdu,
+								       false);
+		}
 		return;
 	}
 

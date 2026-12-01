@@ -1024,6 +1024,11 @@ static void test_central_transition_lost_ack(bool peripheral_initiated)
 		FAIL("Did not hold an ACK while the Central retained the old schedule\n");
 		return;
 	}
+	if ((int16_t)(transition_first_tx - transition_old_base) %
+	    (int16_t)SUBRATE_ODD_FACTOR != 0) {
+		FAIL("First subrate indication was sent outside the old schedule\n");
+		return;
+	}
 	if (actual != expected) {
 		FAIL("Subrate transition retransmissions differ from the union of anchors\n");
 		return;
