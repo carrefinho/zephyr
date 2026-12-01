@@ -841,6 +841,35 @@ ZTEST(subrate_central_rem, test_subrate_central_no_host_support)
  * and replies LL_UNKNOWN_RSP; the feature is unmasked locally and the change is
  * reported with BT_HCI_ERR_UNSUPP_REMOTE_FEATURE (5.1.20).
  */
+ZTEST(subrate_periph_loc, test_subrate_legacy_reject_completes_request)
+{
+	struct pdu_data_llctrl_reject_ind reject = { .error_code = BT_HCI_ERR_DIFF_TRANS_COLLISION };
+	struct node_rx_subrate_change expected = {
+		.status = BT_HCI_ERR_DIFF_TRANS_COLLISION,
+		.supervision_timeout = SUPERVISION_TIMEOUT,
+	};
+	struct node_rx_pdu *ntf;
+	struct node_tx *tx;
+
+	test_set_role(&conn, BT_HCI_ROLE_PERIPHERAL);
+	ull_cp_state_set(&conn, ULL_CP_CONNECTED);
+	zassert_equal(ull_cp_subrate_req(&conn, SUBRATE_MIN, SUBRATE_MAX, MAX_LATENCY,
+				       CONT_NUMBER, SUBRATE_TO), BT_HCI_ERR_SUCCESS);
+	event_prepare(&conn);
+	lt_rx(LL_SUBRATE_REQ, &conn, &tx, &exp_req);
+	event_done(&conn);
+	ull_cp_release_tx(&conn, tx);
+
+	event_prepare(&conn);
+	lt_tx(LL_REJECT_IND, &conn, &reject);
+	event_done(&conn);
+	zassert_equal(conn.llcp_terminate.reason_final, 0U, "Legacy reject terminated the ACL");
+	ut_rx_node(NODE_SUBRATE_CHANGE, &ntf, &expected);
+	release_ntf(ntf);
+	ut_rx_q_is_empty();
+	zassert_equal(llcp_ctx_buffers_free(), test_ctx_buffers_cnt());
+}
+
 ZTEST(subrate_periph_loc, test_subrate_periph_unknown)
 {
 	uint8_t err;

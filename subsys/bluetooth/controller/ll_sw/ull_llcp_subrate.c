@@ -494,7 +494,8 @@ static void lp_subrate_st_wait_rx_subrate_ind(struct ll_conn *conn, struct proc_
 		ctx->data.subrate.error = BT_HCI_ERR_UNSUPP_REMOTE_FEATURE;
 		break;
 	case LP_SUBRATE_EVT_REJECT:
-		ctx->data.subrate.error = pdu->llctrl.reject_ext_ind.error_code;
+		ctx->data.subrate.error = pdu->llctrl.opcode == PDU_DATA_LLCTRL_TYPE_REJECT_IND ?
+			pdu->llctrl.reject_ind.error_code : pdu->llctrl.reject_ext_ind.error_code;
 		break;
 	default:
 		return;
@@ -604,6 +605,7 @@ void llcp_lp_subrate_rx(struct ll_conn *conn, struct proc_ctx *ctx, struct node_
 	case PDU_DATA_LLCTRL_TYPE_UNKNOWN_RSP:
 		lp_subrate_execute_fsm(conn, ctx, LP_SUBRATE_EVT_UNKNOWN, pdu);
 		break;
+	case PDU_DATA_LLCTRL_TYPE_REJECT_IND:
 	case PDU_DATA_LLCTRL_TYPE_REJECT_EXT_IND:
 		lp_subrate_execute_fsm(conn, ctx, LP_SUBRATE_EVT_REJECT, pdu);
 		break;

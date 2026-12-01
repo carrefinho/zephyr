@@ -152,6 +152,10 @@ jobs:
               source = source[:start] + source[end:commit] + source[start:end] + source[commit:]
           elif mutation == "cpr-overlap":
               replace("return conn_upd_curr == conn;", "return false;")
+          elif mutation == "legacy-reject":
+              replace("\tcase PDU_DATA_LLCTRL_TYPE_REJECT_IND:\n"
+                      "\tcase PDU_DATA_LLCTRL_TYPE_REJECT_EXT_IND:",
+                      "\tcase PDU_DATA_LLCTRL_TYPE_REJECT_EXT_IND:")
           elif mutation == "indication-buffer":
               replace("lp_subrate_ntf_complete(conn, ctx, true);\n\t\treturn;",
                       "ctx->state = LP_SUBRATE_STATE_WAIT_NTF_AVAIL;\n\t\treturn;")
@@ -190,6 +194,7 @@ jobs:
           check_regression cis-timeout test test_subrate_hci_timeout_respects_all_cis 'Accepted timeout equal to twice the longest CIS interval'
           check_regression cpr-overlap test test_subrate_waits_while_cpr_is_active 'Tx Q not empty'
           check_regression indication-buffer peripheral_only test_two_indications_with_no_notification_buffers 'Ntf Q empty'
+          check_regression legacy-reject peripheral_only test_subrate_legacy_reject_completes_request 'Legacy reject terminated the ACL'
 
       - name: Upload twister output
         if: always()
