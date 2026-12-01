@@ -79,6 +79,84 @@ jobs:
             -T tests/bluetooth/controller/ctrl_subrate \
             --inline-logs -v -N --no-detailed-test-id
 
+      - name: Verify controller regressions fail with each fix removed
+        shell: bash
+        run: |
+          export ZEPHYR_BASE="${PWD}"
+          export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
+          controller=subsys/bluetooth/controller/ll_sw/ull_llcp_subrate.c
+          trap 'git restore -- "$controller"' EXIT
+
+          check_regression() {
+            local mutation=$1 suite=$2 testcase=$3 diagnostic=$4
+            git restore -- "$controller"
+            python3 - "$controller" "$mutation" <<'PYTHON'
+          from pathlib import Path
+          import sys
+
+          path = Path(sys.argv[1])
+          mutation = sys.argv[2]
+          source = path.read_text()
+
+          def replace(old, new):
+              global source
+              assert source.count(old) == 1, old
+              source = source.replace(old, new)
+
+          if mutation == "notification":
+              replace(
+                  "#endif /* CONFIG_BT_CENTRAL */\n\nstatic void lp_subrate_st_wait_ntf_avail",
+                  "\nstatic void lp_subrate_st_wait_ntf_avail",
+              )
+              replace(
+                  "static void lp_subrate_execute_fsm",
+                  "#endif /* CONFIG_BT_CENTRAL */\n\nstatic void lp_subrate_execute_fsm",
+              )
+              replace(
+                  "#endif /* CONFIG_BT_CENTRAL */\n\tcase LP_SUBRATE_STATE_WAIT_NTF_AVAIL:",
+                  "\tcase LP_SUBRATE_STATE_WAIT_NTF_AVAIL:",
+              )
+              replace(
+                  "lp_subrate_st_wait_ntf_avail(conn, ctx, evt, param);\n\t\tbreak;",
+                  "lp_subrate_st_wait_ntf_avail(conn, ctx, evt, param);\n\t\tbreak;\n"
+                  "#endif /* CONFIG_BT_CENTRAL */",
+              )
+          elif mutation == "epoch":
+              replace("base -= DIV_ROUND_UP(base - epoch_end, factor) * factor;",
+                      "ARG_UNUSED(factor);")
+          elif mutation == "deferred":
+              calc = ("ctx->data.subrate.subrate_base_event =\n"
+                      "\t\t\tsubrate_base_event_calc(conn, ctx->data.subrate.subrate_factor);")
+              replace("\t\t" + calc + "\n", "")
+              replace("ctx->data.subrate.timeout = timeout;\n\n\treturn true;",
+                      "ctx->data.subrate.timeout = timeout;\n\t" + calc + "\n\n\treturn true;")
+          elif mutation == "supervision":
+              replace("max_events = MIN(SUBRATE_FACTOR_LATENCY_PRODUCT_MAX,\n"
+                      "\t\t\t ((uint32_t)req_timeout * 4U - 1U) / conn->lll.interval);",
+                      "max_events = SUBRATE_FACTOR_LATENCY_PRODUCT_MAX;")
+          else:
+              raise ValueError(mutation)
+
+          path.write_text(source)
+          PYTHON
+
+            if ./scripts/twister -p unit_testing -s "bluetooth.controller.ctrl_subrate.$suite" \
+                -O "twister-out-$mutation" --inline-logs -v -N --no-detailed-test-id \
+                > "$mutation.log" 2>&1; then
+              cat "$mutation.log"
+              echo "$mutation incorrectly passed"
+              return 1
+            fi
+            cat "$mutation.log"
+            grep -E "START - $testcase" "$mutation.log"
+            grep -E "$diagnostic" "$mutation.log"
+          }
+
+          check_regression notification peripheral_only test_subrate_notification_waits_for_buffer 'Assertion failed in .*ull_llcp_subrate.c'
+          check_regression epoch test test_subrate_base_at_counter_wrap 'subrate_base_event\).*65528U'
+          check_regression deferred test test_subrate_base_uses_deferred_queue_event 'subrate_base_event\).*12U'
+          check_regression supervision test test_subrate_selection_respects_supervision_timeout 'SubrateFactor mismatch'
+
       - name: Upload twister output
         if: always()
         uses: actions/upload-artifact@v4
@@ -193,6 +271,28 @@ jobs:
           tests/bsim/bluetooth/ll/conn_subrate/tests_scripts/conn_subrate.sh
           tests/bsim/bluetooth/ll/conn_subrate/tests_scripts/conn_subrate_transitions.sh
           tests/bsim/bluetooth/ll/conn_subrate/tests_scripts/conn_subrate_extra.sh
+
+      - name: Verify the nRF52 test detects the legacy PHY instant budget
+        shell: bash
+        run: |
+          export ZEPHYR_BASE="${PWD}"
+          export EXECUTE_TIMEOUT=120
+          controller=subsys/bluetooth/controller/ll_sw/ull_llcp_phy.c
+          test "$(grep -Fc 'ull_conn_instant_delta(conn, PHY_UPDATE_INSTANT_DELTA)' "$controller")" = 1
+          trap 'git restore -- "$controller"' EXIT
+          sed -i 's/ull_conn_instant_delta(conn, PHY_UPDATE_INSTANT_DELTA)/conn->lll.latency + PHY_UPDATE_INSTANT_DELTA/' "$controller"
+          source tests/bsim/compile.source
+          INCR_BUILD=1 app=tests/bsim/bluetooth/ll/conn_subrate compile
+          wait_for_background_jobs
+          scenario=tests/bsim/bluetooth/ll/conn_subrate/tests_scripts/conn_subrate_extra.sh
+          export GCOV_PREFIX="$RUNNER_TEMP/legacy-phy-instant-gcov"
+          if "$scenario" latency_instants > legacy-phy-instant.log 2>&1; then
+            cat legacy-phy-instant.log
+            echo "Legacy PHY instant unexpectedly passed"
+            exit 1
+          fi
+          cat legacy-phy-instant.log
+          grep -F 'PHY completed before the subrated instant budget:' legacy-phy-instant.log
 
       - name: Verify the nRF52 test detects stale subrate latency
         shell: bash
