@@ -910,7 +910,6 @@ static void test_central_main_phy(void)
 }
 
 #if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
-#define TRANSITION_NEW_FACTOR 3U
 #define TRANSITION_EVENTS 20U
 
 static volatile bool transition_trace;
@@ -935,7 +934,7 @@ void ll_test_subrate_ind_tx(uint16_t event, uint16_t base, uint16_t factor)
 		transition_old_seen = true;
 		return;
 	}
-	if (factor != TRANSITION_NEW_FACTOR) {
+	if (factor != SUBRATE_TRANSITION_NEW_FACTOR) {
 		return;
 	}
 
@@ -952,7 +951,7 @@ void ll_test_subrate_ind_tx(uint16_t event, uint16_t base, uint16_t factor)
 
 bool ll_test_subrate_ind_ack_held(uint16_t factor)
 {
-	if (transition_hold_ack && factor == TRANSITION_NEW_FACTOR) {
+	if (transition_hold_ack && factor == SUBRATE_TRANSITION_NEW_FACTOR) {
 		transition_held_ack_count++;
 		return true;
 	}
@@ -960,16 +959,21 @@ bool ll_test_subrate_ind_ack_held(uint16_t factor)
 	return false;
 }
 
-static void test_central_main_transition_lost_ack(void)
+static void test_central_transition_lost_ack(bool peripheral_initiated)
 {
 	struct bt_conn_le_subrate_param subrate = {
-		.subrate_min = TRANSITION_NEW_FACTOR,
-		.subrate_max = TRANSITION_NEW_FACTOR,
+		.subrate_min = SUBRATE_TRANSITION_NEW_FACTOR,
+		.subrate_max = SUBRATE_TRANSITION_NEW_FACTOR,
 		.supervision_timeout = CONN_TIMEOUT_UNITS,
 	};
 	uint32_t expected = BIT(0);
 	uint32_t actual;
 	int err;
+
+	if (peripheral_initiated && bk_sync_init()) {
+		FAIL("Central could not open the transition sync channel\n");
+		return;
+	}
 
 	transition_trace = true;
 	if (central_start()) {
@@ -984,10 +988,14 @@ static void test_central_main_transition_lost_ack(void)
 	}
 
 	transition_hold_ack = true;
-	err = bt_conn_le_subrate_request(default_conn, &subrate);
-	if (err) {
-		FAIL("Subrate transition request failed: %d\n", err);
-		return;
+	if (peripheral_initiated) {
+		bk_sync_send();
+	} else {
+		err = bt_conn_le_subrate_request(default_conn, &subrate);
+		if (err) {
+			FAIL("Subrate transition request failed: %d\n", err);
+			return;
+		}
 	}
 
 	SUBRATE_WAIT(transition_tx_mask);
@@ -999,7 +1007,7 @@ static void test_central_main_transition_lost_ack(void)
 		int16_t new_phase = (int16_t)(event - transition_new_base);
 
 		if (old_phase % (int16_t)SUBRATE_ODD_FACTOR == 0 ||
-		    new_phase % (int16_t)TRANSITION_NEW_FACTOR == 0) {
+		    new_phase % (int16_t)SUBRATE_TRANSITION_NEW_FACTOR == 0) {
 			expected |= BIT(offset);
 		}
 	}
@@ -1021,14 +1029,27 @@ static void test_central_main_transition_lost_ack(void)
 		return;
 	}
 
+	if (peripheral_initiated) {
+		bk_sync_wait();
+	}
 	transition_hold_ack = false;
-	SUBRATE_WAIT(subrate_factor == TRANSITION_NEW_FACTOR);
+	SUBRATE_WAIT(subrate_factor == SUBRATE_TRANSITION_NEW_FACTOR);
 	if (probe_read_latency() < 0) {
 		return;
 	}
 
 	PASS("Subrate retransmissions used both schedules until the ACK\n");
 	bs_trace_silent_exit(0);
+}
+
+static void test_central_main_transition_lost_ack(void)
+{
+	test_central_transition_lost_ack(false);
+}
+
+static void test_central_main_transition_remote_lost_ack(void)
+{
+	test_central_transition_lost_ack(true);
 }
 
 static void test_central_main_latency_instants(void)
@@ -1973,6 +1994,13 @@ static const struct bst_test_instance test_central[] = {
 		.test_pre_init_f = test_central_init,
 		.test_tick_f = test_central_tick,
 		.test_main_f = test_central_main_transition_lost_ack,
+	},
+	{
+		.test_id = "central_transition_remote_lost_ack",
+		.test_descr = "Central: schedule both anchor sets for a Peripheral request.",
+		.test_pre_init_f = test_central_init,
+		.test_tick_f = test_central_tick,
+		.test_main_f = test_central_main_transition_remote_lost_ack,
 	},
 	{
 		.test_id = "central_latency_instants",

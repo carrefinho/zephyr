@@ -86,7 +86,7 @@ BT_GATT_SERVICE_DEFINE(cwrite_svc,
 
 #if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
 extern volatile uint32_t ll_test_conn_event_count[];
-static bool latency_instants_mode;
+static bool observe_subrate_changes;
 static volatile uint16_t observed_factor;
 #endif
 
@@ -109,7 +109,7 @@ static void subrate_changed(struct bt_conn *conn,
 	}
 
 #if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
-	if (latency_instants_mode) {
+	if (observe_subrate_changes) {
 		observed_factor = params->factor;
 		return;
 	}
@@ -226,12 +226,45 @@ static void test_peripheral_main(void)
 }
 
 #if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+static void test_peripheral_main_transition_lost_ack(void)
+{
+	observe_subrate_changes = true;
+	if (bk_sync_init()) {
+		FAIL("Peripheral could not open the transition sync channel\n");
+		return;
+	}
+	if (peripheral_setup()) {
+		return;
+	}
+
+	k_sleep(K_MSEC(SETTLE_DELAY_MS));
+	while (!connected_flag) {
+		k_sleep(K_MSEC(10));
+	}
+	if (periph_request_subrate(SUBRATE_ODD_FACTOR, SUBRATE_ODD_FACTOR, 0U, 0U)) {
+		return;
+	}
+	bk_sync_wait();
+	if (observed_factor != SUBRATE_ODD_FACTOR ||
+	    periph_request_subrate(SUBRATE_TRANSITION_NEW_FACTOR,
+				   SUBRATE_TRANSITION_NEW_FACTOR, 0U, 0U)) {
+		FAIL("Peripheral could not renegotiate from factor five\n");
+		return;
+	}
+	while (observed_factor != SUBRATE_TRANSITION_NEW_FACTOR) {
+		k_sleep(K_MSEC(10));
+	}
+
+	PASS("Peripheral applied the requested transition before Central ACK\n");
+	bk_sync_send();
+}
+
 static void test_peripheral_main_latency_instants(void)
 {
 	uint16_t handle;
 	uint32_t before, wakes;
 
-	latency_instants_mode = true;
+	observe_subrate_changes = true;
 	if (bk_sync_init()) {
 		FAIL("Peripheral could not open the audit sync channel\n");
 		return;
@@ -455,6 +488,13 @@ static const struct bst_test_instance test_peripheral[] = {
 	},
 	{
 #if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+		.test_id = "peripheral_transition_lost_ack",
+		.test_descr = "Peripheral: request a second factor after the Central holds ACKs.",
+		.test_pre_init_f = test_peripheral_init,
+		.test_tick_f = test_peripheral_tick,
+		.test_main_f = test_peripheral_main_transition_lost_ack,
+	},
+	{
 		.test_id = "peripheral_latency_instants",
 		.test_descr = "Peripheral: verify radio wake cadence after latency changes.",
 		.test_pre_init_f = test_peripheral_init,

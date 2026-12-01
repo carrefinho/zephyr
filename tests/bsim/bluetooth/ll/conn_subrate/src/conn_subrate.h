@@ -38,6 +38,7 @@
  * factor mis-anchors for these). Reuses the basic `central` skip probe.
  */
 #define SUBRATE_ODD_FACTOR 5U
+#define SUBRATE_TRANSITION_NEW_FACTOR 3U
 
 /* Supervision-timeout boundary: the largest factor the HCI bound allows here
  * (interval[1.25ms]*factor*(lat+1) < 2x supervision: 24*33 = 792 < 800). Its
