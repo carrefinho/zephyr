@@ -311,13 +311,9 @@ jobs:
               -DCONFIG_BT_CTLR_CONN_PARAM_REQ=n -DCONFIG_BT_CTLR_EXT_REJ_IND=n
           }
 
-          if configure extended-reject-required > extended-reject.log 2>&1; then
-            cat extended-reject.log
-            echo "Subrating unexpectedly accepted disabling Extended Reject"
-            exit 1
-          fi
-          cat extended-reject.log
-          grep -E "BT_CTLR_EXT_REJ_IND .*assigned the value 'n' but got the value 'y'" extended-reject.log
+          configure extended-reject-required
+          grep -Fx 'CONFIG_BT_CTLR_SUBRATING=y' extended-reject-required/zephyr/.config
+          grep -Fx 'CONFIG_BT_CTLR_EXT_REJ_IND=y' extended-reject-required/zephyr/.config
 
           sed -i '/^config BT_CTLR_SUBRATING$/,/^config /{/select BT_CTLR_EXT_REJ_IND/d;}' "$kconfig"
           configure extended-reject-optional
