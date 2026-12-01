@@ -297,6 +297,13 @@ void lll_conn_abort_cb(struct lll_prepare_param *prepare_param, void *param)
 	lll_done(param);
 }
 
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+__weak bool ll_test_conn_accept_rx(void)
+{
+	return true;
+}
+#endif
+
 void lll_conn_isr_rx(void *param)
 {
 	uint8_t is_empty_pdu_tx_retry;
@@ -340,6 +347,11 @@ void lll_conn_isr_rx(void *param)
 #endif /* CONFIG_BT_CTLR_DF_CONN_CTE_RX */
 	}
 
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+	if (trx_done && crc_ok && !ll_test_conn_accept_rx()) {
+		trx_done = 0U;
+	}
+#endif
 	/* Clear radio rx status and events */
 	lll_isr_rx_status_reset();
 

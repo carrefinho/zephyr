@@ -47,6 +47,11 @@ run_multi() {
   wait_for_background_jobs
 }
 
+if [[ "${1:-}" == supervision_rx_loss ]]; then
+  run_scenario conn_subrate_supervision_rx_loss peripheral_supervision central_supervision_rx_loss
+  exit 0
+fi
+
 run_scenario conn_subrate_continuation peripheral_continuation central_continuation
 run_scenario conn_subrate_latency       peripheral_latency       central_latency
 run_scenario conn_subrate_latcount      peripheral_latency       central_lat_count

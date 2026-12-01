@@ -180,9 +180,35 @@ static void connected(struct bt_conn *conn, uint8_t conn_err)
 #endif
 }
 
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+static volatile bool supervision_rx_loss_armed;
+static volatile int64_t supervision_last_rx_ms;
+static volatile int64_t supervision_disconnect_ms;
+static volatile uint8_t supervision_disconnect_reason;
+
+bool ll_test_conn_accept_rx(void)
+{
+	if (!supervision_rx_loss_armed) {
+		return true;
+	}
+	if (supervision_last_rx_ms == 0) {
+		supervision_last_rx_ms = k_uptime_get();
+		return true;
+	}
+
+	return false;
+}
+#endif
+
 static void disconnected(struct bt_conn *conn, uint8_t reason)
 {
 	printk("Central disconnected (reason 0x%02x)\n", reason);
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+	if (supervision_rx_loss_armed) {
+		supervision_disconnect_reason = reason;
+		supervision_disconnect_ms = k_uptime_get();
+	}
+#endif
 
 	if (default_conn) {
 		bt_conn_unref(default_conn);
@@ -1053,7 +1079,7 @@ static void test_central_main_notify(void)
 	bs_trace_silent_exit(0);
 }
 
-static void test_central_main_supervision(void)
+static void test_central_supervision(bool inject_rx_loss)
 {
 	struct bt_conn_le_subrate_param hi = {
 		.subrate_min = 1U,
@@ -1073,6 +1099,40 @@ static void test_central_main_supervision(void)
 	SUBRATE_WAIT(default_conn && subrate_factor == SUBRATE_SUPERVISION_FACTOR);
 	printk("Central: factor %u, skip ~%u ms, supervision %u ms\n", subrate_factor,
 	       subrate_factor * interval_to_ms(CONN_INTERVAL_UNITS), CONN_TIMEOUT_UNITS * 10U);
+
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+	if (inject_rx_loss) {
+		const int64_t expected_ms = CONN_TIMEOUT_UNITS * 10U;
+		int64_t elapsed_ms;
+
+		/* Wait long enough for startup LLCP to drain and subrating to settle. */
+		k_sleep(K_SECONDS(3));
+		supervision_rx_loss_armed = true;
+		for (int i = 0; i < 50 && !supervision_disconnect_ms; i++) {
+			k_sleep(K_MSEC(100));
+		}
+		if (!supervision_last_rx_ms || !supervision_disconnect_ms ||
+		    supervision_disconnect_reason != BT_HCI_ERR_CONN_TIMEOUT) {
+			FAIL("Expected a supervision timeout after controlled RX loss\n");
+			return;
+		}
+
+		elapsed_ms = supervision_disconnect_ms - supervision_last_rx_ms;
+		printk("4.1 supervision timeout: measured %lld ms, configured %lld ms\n",
+		       (long long)elapsed_ms, (long long)expected_ms);
+		if (elapsed_ms < expected_ms - 30) {
+			FAIL("4.1 supervision expired early after RX loss\n");
+			return;
+		}
+		if (elapsed_ms > expected_ms + 90) {
+			FAIL("4.1 supervision expired late after RX loss\n");
+			return;
+		}
+		PASS("4.1 supervision followed elapsed simulation time\n");
+		bs_trace_silent_exit(0);
+		return;
+	}
+#endif
 
 	/* Idle for many skip cycles with no data: the link survives only if the
 	 * peripheral keeps listening on subrated events within the supervision
@@ -1094,6 +1154,18 @@ static void test_central_main_supervision(void)
 	     subrate_factor);
 	bs_trace_silent_exit(0);
 }
+
+static void test_central_main_supervision(void)
+{
+	test_central_supervision(false);
+}
+
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+static void test_central_main_supervision_rx_loss(void)
+{
+	test_central_supervision(true);
+}
+#endif
 
 /* Central->Peripheral continuation: discover the write-without-response
  * characteristic and burst data to it (one write per connection event).
@@ -1271,6 +1343,15 @@ static const struct bst_test_instance test_central[] = {
 		.test_main_f = test_central_main_notify,
 	},
 	{
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+		.test_id = "central_supervision_rx_loss",
+		.test_descr = "Central: compare supervision expiry to time since last valid RX.",
+		.test_pre_init_f = test_central_init,
+		.test_tick_f = test_central_tick,
+		.test_main_f = test_central_main_supervision_rx_loss,
+	},
+	{
+#endif
 		.test_id = "central_supervision",
 		.test_descr = "Central: large factor near the supervision-timeout bound; "
 			      "idle link must survive.",
