@@ -371,6 +371,7 @@ uint8_t ll_subrate_req(uint16_t handle, uint16_t subrate_min, uint16_t subrate_m
 		       uint16_t supervision_timeout)
 {
 	struct ll_conn *conn;
+	uint8_t status;
 
 	conn = ll_connected_get(handle);
 	if (!conn) {
@@ -399,6 +400,12 @@ uint8_t ll_subrate_req(uint16_t handle, uint16_t subrate_min, uint16_t subrate_m
 		return BT_HCI_ERR_INVALID_PARAM;
 	}
 
+	status = ull_cp_subrate_req(conn, subrate_min, subrate_max, max_latency,
+				    continuation_number, supervision_timeout);
+	if (status != BT_HCI_ERR_SUCCESS) {
+		return status;
+	}
+
 	/* On the Central, this command also sets the acceptable parameters for
 	 * subsequent Peripheral-initiated requests (Section 7.8.124).
 	 */
@@ -410,8 +417,7 @@ uint8_t ll_subrate_req(uint16_t handle, uint16_t subrate_min, uint16_t subrate_m
 		conn->subrate.acc_supervision_timeout = supervision_timeout;
 	}
 
-	return ull_cp_subrate_req(conn, subrate_min, subrate_max, max_latency,
-				  continuation_number, supervision_timeout);
+	return BT_HCI_ERR_SUCCESS;
 }
 #endif /* CONFIG_BT_CTLR_SUBRATING */
 

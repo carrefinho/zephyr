@@ -84,12 +84,17 @@ jobs:
         run: |
           export ZEPHYR_BASE="${PWD}"
           export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
-          controller=subsys/bluetooth/controller/ll_sw/ull_llcp_subrate.c
-          trap 'git restore -- "$controller"' EXIT
+          controller_paths=(subsys/bluetooth/controller/ll_sw/{ull_llcp_subrate,ull_llcp,ull_conn}.c)
+          trap 'git restore -- "${controller_paths[@]}"' EXIT
 
           check_regression() {
             local mutation=$1 suite=$2 testcase=$3 diagnostic=$4
-            git restore -- "$controller"
+            local controller=${controller_paths[0]}
+            git restore -- "${controller_paths[@]}"
+            case "$mutation" in
+              defaults-reset) controller=${controller_paths[1]} ;;
+              rejected-request) controller=${controller_paths[2]} ;;
+            esac
             python3 - "$controller" "$mutation" <<'PYTHON'
           from pathlib import Path
           import sys
@@ -130,6 +135,14 @@ jobs:
               replace("\t\t" + calc + "\n", "")
               replace("ctx->data.subrate.timeout = timeout;\n\n\treturn true;",
                       "ctx->data.subrate.timeout = timeout;\n\t" + calc + "\n\n\treturn true;")
+          elif mutation == "defaults-reset":
+              replace("\t(void)ll_subrate_defaults_set(1U, 1U, 0U, 0U, BT_HCI_LE_SUPERVISION_TIMEOUT_MAX);\n",
+                      "")
+          elif mutation == "rejected-request":
+              start = source.index("\n\tstatus = ull_cp_subrate_req(")
+              end = source.index("\n\t/* On the Central, this command", start)
+              commit = source.index("\n\treturn BT_HCI_ERR_SUCCESS;", end)
+              source = source[:start] + source[end:commit] + source[start:end] + source[commit:]
           elif mutation == "peer-notification":
               replace("if (!changed) {", "if (!changed && false) {")
           elif mutation == "supervision":
@@ -159,6 +172,8 @@ jobs:
           check_regression deferred test test_subrate_base_uses_deferred_queue_event 'subrate_base_event\).*12U'
           check_regression supervision test test_subrate_selection_respects_supervision_timeout 'SubrateFactor mismatch'
           check_regression peer-notification test test_subrate_peer_phase_only_update_is_silent 'Ntf Q not empty'
+          check_regression defaults-reset test test_subrate_defaults_controller_reset 'conn.subrate.acc_factor_min not equal to 1U'
+          check_regression rejected-request test test_subrate_failed_command_preserves_acceptable_range 'link->subrate.acc_factor_min not equal to 1U'
 
       - name: Upload twister output
         if: always()

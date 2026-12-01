@@ -390,23 +390,6 @@ struct proc_ctx *llcp_create_remote_procedure(enum llcp_proc proc)
  * LLCP Public API
  */
 
-void ull_cp_init(void)
-{
-	mem_init(mem_local_ctx.pool, PROC_CTX_BUF_SIZE,
-		 CONFIG_BT_CTLR_LLCP_LOCAL_PROC_CTX_BUF_NUM,
-		 &mem_local_ctx.free);
-	mem_init(mem_remote_ctx.pool, PROC_CTX_BUF_SIZE,
-		 CONFIG_BT_CTLR_LLCP_REMOTE_PROC_CTX_BUF_NUM,
-		 &mem_remote_ctx.free);
-	mem_init(mem_tx.pool, TX_CTRL_BUF_SIZE, LLCP_TX_CTRL_BUF_COUNT, &mem_tx.free);
-
-#if defined(LLCP_TX_CTRL_BUF_QUEUE_ENABLE)
-	/* Reset buffer alloc management */
-	sys_slist_init(&tx_buffer_wait_list);
-	common_tx_buffer_alloc = 0;
-#endif /* LLCP_TX_CTRL_BUF_QUEUE_ENABLE */
-}
-
 #if defined(CONFIG_BT_CTLR_SUBRATING)
 /* Controller default subrate parameters, set via HCI_LE_Set_Default_Subrate and applied
  * to the acceptable parameters of subsequently established connections.
@@ -447,6 +430,26 @@ uint8_t ll_subrate_defaults_set(uint16_t subrate_min, uint16_t subrate_max, uint
 	return BT_HCI_ERR_SUCCESS;
 }
 #endif /* CONFIG_BT_CTLR_SUBRATING */
+
+void ull_cp_init(void)
+{
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+	(void)ll_subrate_defaults_set(1U, 1U, 0U, 0U, BT_HCI_LE_SUPERVISION_TIMEOUT_MAX);
+#endif
+	mem_init(mem_local_ctx.pool, PROC_CTX_BUF_SIZE,
+		 CONFIG_BT_CTLR_LLCP_LOCAL_PROC_CTX_BUF_NUM,
+		 &mem_local_ctx.free);
+	mem_init(mem_remote_ctx.pool, PROC_CTX_BUF_SIZE,
+		 CONFIG_BT_CTLR_LLCP_REMOTE_PROC_CTX_BUF_NUM,
+		 &mem_remote_ctx.free);
+	mem_init(mem_tx.pool, TX_CTRL_BUF_SIZE, LLCP_TX_CTRL_BUF_COUNT, &mem_tx.free);
+
+#if defined(LLCP_TX_CTRL_BUF_QUEUE_ENABLE)
+	/* Reset buffer alloc management */
+	sys_slist_init(&tx_buffer_wait_list);
+	common_tx_buffer_alloc = 0;
+#endif /* LLCP_TX_CTRL_BUF_QUEUE_ENABLE */
+}
 
 #if defined(CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS)
 static __maybe_unused struct {

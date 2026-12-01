@@ -178,6 +178,47 @@ ZTEST(subrate_central_loc, test_subrate_central_initiated)
 		      llcp_ctx_buffers_free());
 }
 
+ZTEST(subrate_central_loc, test_subrate_defaults_controller_reset)
+{
+	zassert_equal(ll_subrate_defaults_set(2U, 8U, 3U, 2U, 100U), BT_HCI_ERR_SUCCESS);
+	ull_llcp_init(&conn);
+	zassert_equal(conn.subrate.acc_factor_max, 8U);
+
+	/* ull_conn_reset() reinitializes the LLCP through this entry point. */
+	ull_cp_init();
+	ull_llcp_init(&conn);
+	zassert_equal(conn.subrate.acc_factor_min, 1U);
+	zassert_equal(conn.subrate.acc_factor_max, 1U);
+	zassert_equal(conn.subrate.acc_max_latency, 0U);
+	zassert_equal(conn.subrate.acc_continuation_number, 0U);
+	zassert_equal(conn.subrate.acc_supervision_timeout, BT_HCI_LE_SUPERVISION_TIMEOUT_MAX);
+}
+
+ZTEST(subrate_central_loc, test_subrate_failed_command_preserves_acceptable_range)
+{
+	struct ll_conn *link = ll_conn_acquire();
+	uint16_t handle;
+
+	zassert_not_null(link);
+	handle = ll_conn_handle_get(link);
+	link->lll.handle = handle;
+	link->lll.role = BT_HCI_ROLE_CENTRAL;
+	link->lll.interval = INTERVAL;
+	ull_llcp_init(link);
+	/* A completed feature exchange with a peer that lacks Subrating Host Support. */
+	link->llcp.fex.valid = 1U;
+	link->llcp.fex.features_peer = 0U;
+	zassert_equal(ll_subrate_req(handle, 2U, 8U, 3U, 2U, SUBRATE_TO),
+		      BT_HCI_ERR_UNSUPP_REMOTE_FEATURE);
+	zassert_equal(link->subrate.acc_factor_min, 1U);
+	zassert_equal(link->subrate.acc_factor_max, 1U);
+	zassert_equal(link->subrate.acc_max_latency, 0U);
+	zassert_equal(link->subrate.acc_continuation_number, 0U);
+	zassert_equal(link->subrate.acc_supervision_timeout, BT_HCI_LE_SUPERVISION_TIMEOUT_MAX);
+	link->lll.handle = UINT16_MAX;
+	ll_conn_release(link);
+}
+
 ZTEST(subrate_central_loc, test_subrate_base_at_counter_wrap)
 {
 	struct pdu_data_llctrl_subrate_ind ind = exp_ind;
