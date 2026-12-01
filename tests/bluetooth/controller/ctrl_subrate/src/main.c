@@ -154,6 +154,7 @@ ZTEST(subrate_central_loc, test_subrate_central_initiated)
 	/* The Central may only initiate once the peer advertises Connection
 	 * Subrating (Host Support).
 	 */
+	conn.llcp.fex.valid = 1U;
 	conn.llcp.fex.features_peer |= BIT64(BT_LE_FEAT_BIT_CONN_SUBRATING_HOST_SUPP);
 
 	err = ull_cp_subrate_req(&conn, SUBRATE_MIN, SUBRATE_MAX, MAX_LATENCY, CONT_NUMBER,
@@ -176,6 +177,64 @@ ZTEST(subrate_central_loc, test_subrate_central_initiated)
 	release_ntf(ntf);
 	zassert_equal(llcp_ctx_buffers_free(), test_ctx_buffers_cnt(), "Free CTX buffers %d",
 		      llcp_ctx_buffers_free());
+}
+
+static void request_subrate_before_features(uint64_t peer_features)
+{
+	struct pdu_data_llctrl_feature_req req;
+	struct pdu_data_llctrl_feature_rsp rsp;
+	struct node_tx *tx;
+
+	test_set_role(&conn, BT_HCI_ROLE_CENTRAL);
+	ull_cp_state_set(&conn, ULL_CP_CONNECTED);
+	sys_put_le64(ll_feat_get(), req.features);
+	sys_put_le64(peer_features, rsp.features);
+	zassert_equal(ull_cp_subrate_req(&conn, SUBRATE_MIN, SUBRATE_MAX, MAX_LATENCY,
+					CONT_NUMBER, SUBRATE_TO), BT_HCI_ERR_SUCCESS,
+		      "Early subrate request rejected");
+
+	event_prepare(&conn);
+	lt_rx(LL_FEATURE_REQ, &conn, &tx, &req);
+	lt_rx_q_is_empty(&conn);
+	lt_tx(LL_FEATURE_RSP, &conn, &rsp);
+	event_done(&conn);
+	ull_cp_release_tx(&conn, tx);
+	ut_rx_q_is_empty();
+}
+
+ZTEST(subrate_central_loc, test_subrate_waits_for_feature_exchange)
+{
+	struct node_rx_pdu *ntf;
+	struct node_tx *tx;
+
+	request_subrate_before_features(BIT64(BT_LE_FEAT_BIT_CONN_SUBRATING_HOST_SUPP));
+
+	event_prepare(&conn);
+	lt_rx(LL_SUBRATE_IND, &conn, &tx, &exp_ind);
+	event_tx_ack(&conn, tx);
+	event_done(&conn);
+	ull_cp_release_tx(&conn, tx);
+	ut_rx_node(NODE_SUBRATE_CHANGE, &ntf, &exp_ntf);
+	release_ntf(ntf);
+	zassert_equal(llcp_ctx_buffers_free(), test_ctx_buffers_cnt());
+}
+
+ZTEST(subrate_central_loc, test_subrate_feature_exchange_finds_unsupported_peer)
+{
+	struct node_rx_subrate_change expected = {
+		.status = BT_HCI_ERR_UNSUPP_REMOTE_FEATURE,
+		.supervision_timeout = SUPERVISION_TIMEOUT,
+	};
+	struct node_rx_pdu *ntf;
+
+	request_subrate_before_features(0);
+
+	event_prepare(&conn);
+	lt_rx_q_is_empty(&conn);
+	event_done(&conn);
+	ut_rx_node(NODE_SUBRATE_CHANGE, &ntf, &expected);
+	release_ntf(ntf);
+	zassert_equal(llcp_ctx_buffers_free(), test_ctx_buffers_cnt());
 }
 
 ZTEST(subrate_central_loc, test_subrate_defaults_controller_reset)
@@ -229,6 +288,7 @@ ZTEST(subrate_central_loc, test_subrate_base_at_counter_wrap)
 
 	test_set_role(&conn, BT_HCI_ROLE_CENTRAL);
 	ull_cp_state_set(&conn, ULL_CP_CONNECTED);
+	conn.llcp.fex.valid = 1U;
 	conn.llcp.fex.features_peer |= BIT64(BT_LE_FEAT_BIT_CONN_SUBRATING_HOST_SUPP);
 	conn.lll.event_counter = 65532U;
 	ind.subrate_factor = 10U;

@@ -1176,7 +1176,8 @@ uint8_t ull_cp_subrate_req(struct ll_conn *conn, uint16_t subrate_min, uint16_t 
 	 * confirmed, via the Feature Exchange procedure, that the peer's Connection Subrating
 	 * (Host Support) bit is set (Core Spec Vol 6, Part B, Section 5.1.19).
 	 */
-	if ((conn->lll.role == BT_HCI_ROLE_CENTRAL) && !feature_peer_subrate_host(conn)) {
+	if ((conn->lll.role == BT_HCI_ROLE_CENTRAL) && conn->llcp.fex.valid &&
+	    !feature_peer_subrate_host(conn)) {
 		return BT_HCI_ERR_UNSUPP_REMOTE_FEATURE;
 	}
 
@@ -1184,6 +1185,18 @@ uint8_t ull_cp_subrate_req(struct ll_conn *conn, uint16_t subrate_min, uint16_t 
 	if (!ctx) {
 		return BT_HCI_ERR_CMD_DISALLOWED;
 	}
+
+#if defined(CONFIG_BT_CENTRAL)
+	if (conn->lll.role == BT_HCI_ROLE_CENTRAL && !conn->llcp.fex.valid &&
+	    !llcp_lr_peek_proc(conn, PROC_FEATURE_EXCHANGE)) {
+		uint8_t status = ull_cp_feature_exchange(conn, 0U);
+
+		if (status != BT_HCI_ERR_SUCCESS) {
+			llcp_proc_ctx_release(ctx);
+			return status;
+		}
+	}
+#endif
 
 	/* Store requested parameters in the procedure context */
 	ctx->data.subrate.subrate_factor_min = subrate_min;

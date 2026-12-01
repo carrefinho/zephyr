@@ -92,7 +92,7 @@ jobs:
             local controller=${controller_paths[0]}
             git restore -- "${controller_paths[@]}"
             case "$mutation" in
-              defaults-reset) controller=${controller_paths[1]} ;;
+              defaults-reset|early-request) controller=${controller_paths[1]} ;;
               rejected-request) controller=${controller_paths[2]} ;;
             esac
             python3 - "$controller" "$mutation" <<'PYTHON'
@@ -135,6 +135,10 @@ jobs:
               replace("\t\t" + calc + "\n", "")
               replace("ctx->data.subrate.timeout = timeout;\n\n\treturn true;",
                       "ctx->data.subrate.timeout = timeout;\n\t" + calc + "\n\n\treturn true;")
+          elif mutation == "early-request":
+              replace("if ((conn->lll.role == BT_HCI_ROLE_CENTRAL) && conn->llcp.fex.valid &&\n"
+                      "\t    !feature_peer_subrate_host(conn)) {",
+                      "if ((conn->lll.role == BT_HCI_ROLE_CENTRAL) && !feature_peer_subrate_host(conn)) {")
           elif mutation == "defaults-reset":
               replace("\t(void)ll_subrate_defaults_set(1U, 1U, 0U, 0U, BT_HCI_LE_SUPERVISION_TIMEOUT_MAX);\n",
                       "")
@@ -174,6 +178,7 @@ jobs:
           check_regression peer-notification test test_subrate_peer_phase_only_update_is_silent 'Ntf Q not empty'
           check_regression defaults-reset test test_subrate_defaults_controller_reset 'conn.subrate.acc_factor_min not equal to 1U'
           check_regression rejected-request test test_subrate_failed_command_preserves_acceptable_range 'link->subrate.acc_factor_min not equal to 1U'
+          check_regression early-request test test_subrate_waits_for_feature_exchange 'Early subrate request rejected'
 
       - name: Upload twister output
         if: always()

@@ -418,7 +418,17 @@ static void lp_subrate_st_idle(struct ll_conn *conn, struct proc_ctx *ctx, uint8
 		switch (conn->lll.role) {
 #if defined(CONFIG_BT_CENTRAL)
 		case BT_HCI_ROLE_CENTRAL:
-			lp_subrate_send_subrate_ind(conn, ctx);
+			if (!conn->llcp.fex.valid || !feature_peer_subrate_host(conn)) {
+				ctx->data.subrate.error = BT_HCI_ERR_UNSUPP_REMOTE_FEATURE;
+				if (llcp_ntf_alloc_is_available()) {
+					ctx->node_ref.rx = llcp_ntf_alloc();
+					lp_subrate_ntf_complete(conn, ctx);
+				} else {
+					ctx->state = LP_SUBRATE_STATE_WAIT_NTF_AVAIL;
+				}
+			} else {
+				lp_subrate_send_subrate_ind(conn, ctx);
+			}
 			break;
 #endif /* CONFIG_BT_CENTRAL */
 #if defined(CONFIG_BT_PERIPHERAL)
