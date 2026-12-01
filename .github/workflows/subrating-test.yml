@@ -150,6 +150,8 @@ jobs:
               end = source.index("\n\t/* On the Central, this command", start)
               commit = source.index("\n\treturn BT_HCI_ERR_SUCCESS;", end)
               source = source[:start] + source[end:commit] + source[start:end] + source[commit:]
+          elif mutation == "cpr-overlap":
+              replace("return conn_upd_curr == conn;", "return false;")
           elif mutation == "peer-notification":
               replace("if (!changed) {", "if (!changed && false) {")
           elif mutation == "supervision":
@@ -183,6 +185,7 @@ jobs:
           check_regression rejected-request test test_subrate_failed_command_preserves_acceptable_range 'link->subrate.acc_factor_min not equal to 1U'
           check_regression early-request test test_subrate_waits_for_feature_exchange 'Early subrate request rejected'
           check_regression cis-timeout test test_subrate_hci_timeout_respects_all_cis 'Accepted timeout equal to twice the longest CIS interval'
+          check_regression cpr-overlap test test_subrate_waits_while_cpr_is_active 'Tx Q not empty'
 
       - name: Upload twister output
         if: always()

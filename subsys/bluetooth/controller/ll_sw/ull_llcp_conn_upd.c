@@ -378,7 +378,10 @@ static void lp_cu_send_conn_param_req(struct ll_conn *conn, struct proc_ctx *ctx
 				      void *param)
 {
 	if (cpr_active_is_set(conn) || llcp_lr_ispaused(conn) ||
-	     llcp_rr_get_collision(conn) || !llcp_tx_alloc_peek(conn, ctx)) {
+#if defined(CONFIG_BT_CTLR_SUBRATING) && defined(CONFIG_BT_CENTRAL)
+	    llcp_subrate_awaiting_ack(conn) ||
+#endif
+	    llcp_rr_get_collision(conn) || !llcp_tx_alloc_peek(conn, ctx)) {
 		ctx->state = LP_CU_STATE_WAIT_TX_CONN_PARAM_REQ;
 	} else {
 		uint16_t event_counter = ull_conn_event_counter(conn);
@@ -1037,6 +1040,16 @@ static void rp_cu_st_wait_conn_param_req_available(struct ll_conn *conn, struct 
 	switch (evt) {
 	case RP_CU_EVT_CONN_PARAM_REQ:
 	case RP_CU_EVT_RUN:
+#if defined(CONFIG_BT_CTLR_SUBRATING) && defined(CONFIG_BT_CENTRAL)
+		if (conn->lll.role == BT_HCI_ROLE_CENTRAL && llcp_subrate_awaiting_ack(conn)) {
+			ctx->data.cu.rejected_opcode = PDU_DATA_LLCTRL_TYPE_CONN_PARAM_REQ;
+			ctx->data.cu.error = BT_HCI_ERR_DIFF_TRANS_COLLISION;
+			llcp_rx_node_release(ctx);
+			ctx->node_ref.rx = NULL;
+			rp_cu_send_reject_ext_ind(conn, ctx, evt, param);
+			break;
+		}
+#endif
 		if (cpr_active_is_set(conn)) {
 			ctx->state = RP_CU_STATE_WAIT_CONN_PARAM_REQ_AVAILABLE;
 

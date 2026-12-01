@@ -358,6 +358,74 @@ ZTEST(subrate_central_rem, test_subrate_peer_timeout_respects_all_cis)
 }
 #endif
 
+#if defined(CONFIG_BT_CENTRAL) && defined(CONFIG_BT_CTLR_CONN_PARAM_REQ)
+ZTEST(subrate_central_loc, test_subrate_waits_while_cpr_is_active)
+{
+	struct node_rx_pdu *ntf;
+	struct node_tx *tx;
+
+	test_set_role(&conn, BT_HCI_ROLE_CENTRAL);
+	ull_cp_state_set(&conn, ULL_CP_CONNECTED);
+	conn.llcp.fex.valid = 1U;
+	conn.llcp.fex.features_peer = BIT64(BT_LE_FEAT_BIT_CONN_SUBRATING_HOST_SUPP);
+	cpr_active_set(&conn);
+	zassert_equal(ull_cp_subrate_req(&conn, SUBRATE_MIN, SUBRATE_MAX, MAX_LATENCY,
+					CONT_NUMBER, SUBRATE_TO), BT_HCI_ERR_SUCCESS);
+
+	event_prepare(&conn);
+	lt_rx_q_is_empty(&conn);
+	event_done(&conn);
+
+	cpr_active_check_and_reset(&conn);
+	event_prepare(&conn);
+	lt_rx(LL_SUBRATE_IND, &conn, &tx, &exp_ind);
+	event_tx_ack(&conn, tx);
+	event_done(&conn);
+	ull_cp_release_tx(&conn, tx);
+	ut_rx_node(NODE_SUBRATE_CHANGE, &ntf, &exp_ntf);
+	release_ntf(ntf);
+	zassert_equal(llcp_ctx_buffers_free(), test_ctx_buffers_cnt());
+}
+
+ZTEST(subrate_central_loc, test_peer_cpr_is_rejected_during_subrate_update)
+{
+	struct pdu_data_llctrl_conn_param_req req = {
+		.interval_min = INTERVAL, .interval_max = INTERVAL, .timeout = SUPERVISION_TIMEOUT,
+		.offset0 = UINT16_MAX, .offset1 = UINT16_MAX, .offset2 = UINT16_MAX,
+		.offset3 = UINT16_MAX, .offset4 = UINT16_MAX, .offset5 = UINT16_MAX,
+	};
+	struct pdu_data_llctrl_reject_ext_ind expected = {
+		.reject_opcode = PDU_DATA_LLCTRL_TYPE_CONN_PARAM_REQ,
+		.error_code = BT_HCI_ERR_DIFF_TRANS_COLLISION,
+	};
+	struct node_tx *subrate_tx, *reject_tx;
+	struct node_rx_pdu *ntf;
+
+	test_set_role(&conn, BT_HCI_ROLE_CENTRAL);
+	ull_cp_state_set(&conn, ULL_CP_CONNECTED);
+	conn.llcp.fex.valid = 1U;
+	conn.llcp.fex.features_peer = BIT64(BT_LE_FEAT_BIT_CONN_SUBRATING_HOST_SUPP);
+	zassert_equal(ull_cp_subrate_req(&conn, SUBRATE_MIN, SUBRATE_MAX, MAX_LATENCY,
+					CONT_NUMBER, SUBRATE_TO), BT_HCI_ERR_SUCCESS);
+
+	event_prepare(&conn);
+	lt_rx(LL_SUBRATE_IND, &conn, &subrate_tx, &exp_ind);
+	lt_tx(LL_CONN_PARAM_REQ, &conn, &req);
+	event_done(&conn);
+	lt_rx(LL_REJECT_EXT_IND, &conn, &reject_tx, &expected);
+	ull_cp_release_tx(&conn, reject_tx);
+	ut_rx_q_is_empty();
+
+	event_prepare(&conn);
+	event_tx_ack(&conn, subrate_tx);
+	event_done(&conn);
+	ull_cp_release_tx(&conn, subrate_tx);
+	ut_rx_node(NODE_SUBRATE_CHANGE, &ntf, &exp_ntf);
+	release_ntf(ntf);
+	zassert_equal(llcp_ctx_buffers_free(), test_ctx_buffers_cnt());
+}
+#endif
+
 ZTEST(subrate_central_loc, test_subrate_base_at_counter_wrap)
 {
 	struct pdu_data_llctrl_subrate_ind ind = exp_ind;

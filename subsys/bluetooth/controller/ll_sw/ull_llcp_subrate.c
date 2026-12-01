@@ -400,9 +400,19 @@ static void lp_subrate_send_subrate_req(struct ll_conn *conn, struct proc_ctx *c
 #endif /* CONFIG_BT_PERIPHERAL */
 
 #if defined(CONFIG_BT_CENTRAL)
+static bool subrate_blocked_by_cpr(struct ll_conn *conn)
+{
+#if defined(CONFIG_BT_CTLR_CONN_PARAM_REQ)
+	return conn_upd_curr == conn;
+#else
+	return false;
+#endif
+}
+
 static void lp_subrate_send_subrate_ind(struct ll_conn *conn, struct proc_ctx *ctx)
 {
-	if (llcp_lr_ispaused(conn) || !llcp_tx_alloc_peek(conn, ctx)) {
+	if (subrate_blocked_by_cpr(conn) || llcp_lr_ispaused(conn) ||
+	    !llcp_tx_alloc_peek(conn, ctx)) {
 		ctx->state = LP_SUBRATE_STATE_WAIT_TX_SUBRATE_IND;
 	} else {
 		subrate_ind_params_calc(conn, ctx);
@@ -700,7 +710,8 @@ static void rp_subrate_send_reject_ext_ind(struct ll_conn *conn, struct proc_ctx
 
 static void rp_subrate_send_subrate_ind(struct ll_conn *conn, struct proc_ctx *ctx)
 {
-	if (llcp_rr_ispaused(conn) || !llcp_tx_alloc_peek(conn, ctx)) {
+	if (subrate_blocked_by_cpr(conn) || llcp_rr_ispaused(conn) ||
+	    !llcp_tx_alloc_peek(conn, ctx)) {
 		ctx->state = RP_SUBRATE_STATE_WAIT_TX_SUBRATE_IND;
 	} else {
 		ctx->data.subrate.subrate_base_event =
