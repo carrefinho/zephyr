@@ -12,3 +12,5 @@ tests:
       - CONFIG_BT_CENTRAL=n
       - CONFIG_BT_ISO_CENTRAL=n
       - CONFIG_BT_CTLR_CENTRAL_ISO=n
+      # The central suites are skipped by their role predicate.
+      - CONFIG_ZTEST_VERIFY_RUN_ALL=n
