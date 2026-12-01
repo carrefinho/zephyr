@@ -21,6 +21,7 @@
 
 #include <zephyr/types.h>
 #include <stddef.h>
+#include <zephyr/sys/byteorder.h>
 #include <errno.h>
 #include <zephyr/sys/printk.h>
 
@@ -350,6 +351,59 @@ static int central_start(void)
 static uint32_t interval_to_ms(uint16_t units)
 {
 	return (units * 5U) / 4U; /* 1.25 ms units -> ms */
+}
+
+static void test_central_main_hci_defaults(void)
+{
+	const uint8_t subrate_commands = BIT(0) | BIT(1);
+	struct bt_hci_rp_read_supported_commands *commands;
+	struct bt_hci_cp_le_set_default_subrate *params;
+	struct net_buf *buf;
+	bool advertised;
+	int err;
+
+	if (central_start()) {
+		return;
+	}
+
+	err = bt_hci_cmd_send_sync(BT_HCI_OP_READ_SUPPORTED_COMMANDS, NULL, &buf);
+	if (err) {
+		FAIL("Read Supported Commands failed: %d\n", err);
+		return;
+	}
+	commands = (void *)buf->data;
+	advertised = (commands->commands[46] & subrate_commands) == subrate_commands;
+	net_buf_unref(buf);
+	if (!advertised) {
+		FAIL("Subrate commands missing from HCI Supported Commands\n");
+		return;
+	}
+
+	buf = bt_hci_cmd_alloc(K_FOREVER);
+	if (!buf) {
+		FAIL("Could not allocate Set Default Subrate command\n");
+		return;
+	}
+	params = net_buf_add(buf, sizeof(*params));
+	*params = (struct bt_hci_cp_le_set_default_subrate) {
+		.subrate_min = sys_cpu_to_le16(6U),
+		.subrate_max = sys_cpu_to_le16(2U),
+		.supervision_timeout = sys_cpu_to_le16(CONN_TIMEOUT_UNITS),
+	};
+	err = bt_hci_cmd_send_sync(BT_HCI_OP_LE_SET_DEFAULT_SUBRATE, buf, NULL);
+	if (err != -EINVAL) {
+		FAIL("Invalid HCI subrate defaults returned %d, expected -EINVAL\n", err);
+		return;
+	}
+
+	/* A new link must still negotiate with the valid defaults set by central_start(). */
+	SUBRATE_WAIT(default_conn && subrate_factor == SUBRATE_ODD_FACTOR);
+	if (probe_read_latency() < 0) {
+		return;
+	}
+
+	PASS("HCI subrate commands advertised and invalid defaults rejected\n");
+	bs_trace_silent_exit(0);
 }
 
 static void test_central_main(void)
@@ -1968,6 +2022,13 @@ static const struct bst_test_instance test_central[] = {
 		.test_pre_init_f = test_central_init,
 		.test_tick_f = test_central_tick,
 		.test_main_f = test_central_main,
+	},
+	{
+		.test_id = "central_hci_defaults",
+		.test_descr = "Central: discover Subrate HCI commands and reject invalid defaults.",
+		.test_pre_init_f = test_central_init,
+		.test_tick_f = test_central_tick,
+		.test_main_f = test_central_main_hci_defaults,
 	},
 	{
 		.test_id = "central_transitions",

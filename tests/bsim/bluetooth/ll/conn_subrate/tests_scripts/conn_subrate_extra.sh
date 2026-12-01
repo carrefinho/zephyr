@@ -47,6 +47,11 @@ run_multi() {
   wait_for_background_jobs
 }
 
+if [[ "${1:-}" == hci_defaults ]]; then
+  run_scenario conn_subrate_hci_defaults peripheral_oddfactor central_hci_defaults
+  exit 0
+fi
+
 if [[ "${1:-}" == transition_lost_ack ]]; then
   run_scenario conn_subrate_transition_lost_ack peripheral_oddfactor central_transition_lost_ack
   exit 0
@@ -57,6 +62,7 @@ if [[ "$1" == latency_instants ]]; then
   exit 0
 fi
 
+run_scenario conn_subrate_hci_defaults peripheral_oddfactor central_hci_defaults
 run_scenario conn_subrate_continuation peripheral_continuation central_continuation
 run_scenario conn_subrate_latency       peripheral_latency       central_latency
 run_scenario conn_subrate_latcount      peripheral_latency       central_lat_count

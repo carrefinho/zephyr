@@ -275,6 +275,39 @@ jobs:
           tests/bsim/bluetooth/ll/conn_subrate/tests_scripts/conn_subrate_transitions.sh
           tests/bsim/bluetooth/ll/conn_subrate/tests_scripts/conn_subrate_extra.sh
 
+      - name: Verify raw HCI subrate discovery and defaults independently
+        shell: bash
+        run: |
+          export ZEPHYR_BASE="${PWD}"
+          export EXECUTE_TIMEOUT=120
+          hci=subsys/bluetooth/controller/hci/hci.c
+          llcp=subsys/bluetooth/controller/ll_sw/ull_llcp.c
+          trap 'git restore -- "$hci" "$llcp"' EXIT
+          scenario=tests/bsim/bluetooth/ll/conn_subrate/tests_scripts/conn_subrate_extra.sh
+
+          check_hci_regression() (
+            local mutation=$1 diagnostic=$2
+            source tests/bsim/compile.source
+            INCR_BUILD=1 app=tests/bsim/bluetooth/ll/conn_subrate compile
+            wait_for_background_jobs
+            export GCOV_PREFIX="$RUNNER_TEMP/$mutation-gcov"
+            if "$scenario" hci_defaults > "$mutation.log" 2>&1; then
+              cat "$mutation.log"
+              echo "$mutation incorrectly passed"
+              exit 1
+            fi
+            cat "$mutation.log"
+            grep -F "$diagnostic" "$mutation.log"
+          )
+
+          test "$(grep -Fc 'rp->commands[46] |= BIT(0) | BIT(1);' "$hci")" = 1
+          sed -i '/rp->commands\[46\] |= BIT(0) | BIT(1);/d' "$hci"
+          check_hci_regression hci-bitmap 'Subrate commands missing from HCI Supported Commands'
+          git restore -- "$hci"
+          test "$(grep -Fc 'subrate_defaults.subrate_min = subrate_min;' "$llcp")" = 1
+          sed -i '/^uint8_t ll_subrate_defaults_set(/,/^}/ s/return BT_HCI_ERR_INVALID_PARAM;/return BT_HCI_ERR_SUCCESS;/' "$llcp"
+          check_hci_regression hci-validation 'Invalid HCI subrate defaults returned 0, expected -EINVAL'
+
       - name: Verify the nRF52 test detects the legacy PHY instant budget
         shell: bash
         run: |

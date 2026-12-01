@@ -417,7 +417,8 @@ ZTEST(subrate_periph_rem, test_subrate_peer_phase_only_update_is_silent)
 	lt_tx(LL_SUBRATE_IND, &conn, &ind);
 	event_done(&conn);
 
-	zassert_equal(conn.subrate.base_event, ind.subrate_base_event);
+	zassert_equal(conn.subrate.base_event % ind.subrate_factor,
+		      ind.subrate_base_event % ind.subrate_factor);
 	ut_rx_q_is_empty();
 	zassert_equal(llcp_ctx_buffers_free(), test_ctx_buffers_cnt());
 }

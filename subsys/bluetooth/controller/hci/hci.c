@@ -1126,6 +1126,11 @@ static void read_supported_commands(struct net_buf *buf, struct net_buf **evt)
 	rp->commands[45] |= BIT(2) | BIT(3) | BIT(4) | BIT(5);
 #endif /* CONFIG_BT_CTLR_HCI_CODEC_AND_DELAY_INFO */
 
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+	/* LE Set Default Subrate, LE Subrate Request */
+	rp->commands[46] |= BIT(0) | BIT(1);
+#endif
+
 #if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 	/* LE Read All Local Supported Features (octet 47 bit 2),
 	 * LE Read All Remote Features (octet 47 bit 3)
@@ -2643,15 +2648,16 @@ static void le_set_default_subrate(struct net_buf *buf, struct net_buf **evt)
 {
 	struct bt_hci_cp_le_set_default_subrate *cmd = (void *)buf->data;
 	uint8_t *rp;
+	uint8_t status;
 
-	ll_subrate_defaults_set(sys_le16_to_cpu(cmd->subrate_min),
-				sys_le16_to_cpu(cmd->subrate_max),
-				sys_le16_to_cpu(cmd->max_latency),
-				sys_le16_to_cpu(cmd->continuation_number),
-				sys_le16_to_cpu(cmd->supervision_timeout));
+	status = ll_subrate_defaults_set(sys_le16_to_cpu(cmd->subrate_min),
+					 sys_le16_to_cpu(cmd->subrate_max),
+					 sys_le16_to_cpu(cmd->max_latency),
+					 sys_le16_to_cpu(cmd->continuation_number),
+					 sys_le16_to_cpu(cmd->supervision_timeout));
 
 	rp = hci_cmd_complete(evt, sizeof(*rp));
-	*rp = BT_HCI_ERR_SUCCESS;
+	*rp = status;
 }
 
 static void le_subrate_request(struct net_buf *buf, struct net_buf **evt)

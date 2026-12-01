@@ -425,14 +425,26 @@ static struct {
 	.supervision_timeout = 0x0C80U,
 };
 
-void ll_subrate_defaults_set(uint16_t subrate_min, uint16_t subrate_max, uint16_t max_latency,
-			     uint16_t continuation_number, uint16_t supervision_timeout)
+uint8_t ll_subrate_defaults_set(uint16_t subrate_min, uint16_t subrate_max, uint16_t max_latency,
+				uint16_t continuation_number, uint16_t supervision_timeout)
 {
+	if (!IN_RANGE(subrate_min, BT_HCI_LE_SUBRATE_FACTOR_MIN, BT_HCI_LE_SUBRATE_FACTOR_MAX) ||
+	    !IN_RANGE(subrate_max, subrate_min, BT_HCI_LE_SUBRATE_FACTOR_MAX) ||
+	    max_latency > BT_HCI_LE_PERIPHERAL_LATENCY_MAX ||
+	    (uint32_t)subrate_max * (max_latency + 1U) > BT_HCI_LE_SUBRATE_FACTOR_MAX ||
+	    continuation_number >= subrate_max ||
+	    !IN_RANGE(supervision_timeout, BT_HCI_LE_SUPERVISION_TIMEOUT_MIN,
+		      BT_HCI_LE_SUPERVISION_TIMEOUT_MAX)) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
 	subrate_defaults.subrate_min = subrate_min;
 	subrate_defaults.subrate_max = subrate_max;
 	subrate_defaults.max_latency = max_latency;
 	subrate_defaults.continuation_number = continuation_number;
 	subrate_defaults.supervision_timeout = supervision_timeout;
+
+	return BT_HCI_ERR_SUCCESS;
 }
 #endif /* CONFIG_BT_CTLR_SUBRATING */
 
