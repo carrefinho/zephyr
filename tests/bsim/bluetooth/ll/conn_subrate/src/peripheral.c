@@ -27,6 +27,8 @@
 #include <zephyr/bluetooth/uuid.h>
 #include <zephyr/bluetooth/services/hrs.h>
 
+#include <babblekit/sync.h>
+
 #include "conn_subrate.h"
 
 #define WAIT_TIME 30 /* seconds */
@@ -86,7 +88,6 @@ BT_GATT_SERVICE_DEFINE(cwrite_svc,
 extern volatile uint32_t ll_test_conn_event_count[];
 static bool latency_instants_mode;
 static volatile uint16_t observed_factor;
-static volatile bool observed_latency_update;
 #endif
 
 static void subrate_changed(struct bt_conn *conn,
@@ -143,24 +144,10 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	connected_flag = false;
 }
 
-#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
-static void le_param_updated(struct bt_conn *conn, uint16_t interval,
-			     uint16_t latency, uint16_t timeout)
-{
-	if (latency_instants_mode && observed_factor == 8U &&
-	    interval == CONN_INTERVAL_UNITS && latency == 0U) {
-		observed_latency_update = true;
-	}
-}
-#endif
-
 static struct bt_conn_cb conn_callbacks = {
 	.connected = connected,
 	.disconnected = disconnected,
 	.subrate_changed = subrate_changed,
-#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
-	.le_param_updated = le_param_updated,
-#endif
 };
 
 static int peripheral_setup(void)
@@ -245,6 +232,10 @@ static void test_peripheral_main_latency_instants(void)
 	uint32_t before, wakes;
 
 	latency_instants_mode = true;
+	if (bk_sync_init()) {
+		FAIL("Peripheral could not open the audit sync channel\n");
+		return;
+	}
 	if (peripheral_setup()) {
 		return;
 	}
@@ -265,9 +256,11 @@ static void test_peripheral_main_latency_instants(void)
 		return;
 	}
 
-	while (!observed_latency_update) {
-		k_sleep(K_MSEC(10));
-	}
+	printk("Factor one, latency zero: %u wakes\n", wakes);
+	bk_sync_send();
+
+	/* Wait for the central to report the connection update instant. */
+	bk_sync_wait();
 	k_sleep(K_MSEC(250));
 	before = ll_test_conn_event_count[handle];
 	k_sleep(K_MSEC(1440));
@@ -278,7 +271,8 @@ static void test_peripheral_main_latency_instants(void)
 		return;
 	}
 
-	PASS("Peripheral applied both new latency schedules\n");
+	PASS("Factor eight, updated latency zero: %u wakes\n", wakes);
+	bk_sync_send();
 }
 #endif
 

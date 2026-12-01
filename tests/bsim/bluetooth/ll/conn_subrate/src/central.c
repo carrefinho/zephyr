@@ -30,6 +30,8 @@
 #include <zephyr/bluetooth/uuid.h>
 #include <zephyr/bluetooth/gatt.h>
 
+#include <babblekit/sync.h>
+
 #include "conn_subrate.h"
 
 #define WAIT_TIME 30 /* seconds */
@@ -925,8 +927,17 @@ static void test_central_main_latency_instants(void)
 	};
 	struct bt_conn_info info;
 	const struct bt_conn_le_phy_param *phy;
+	int64_t phy_start_ms, phy_elapsed_ms;
+	/* Six listening opportunities spaced by up to 8 * (2 + 1) events.
+	 * Allow one 30 ms event for rounding to the next event counter.
+	 */
+	const int64_t min_phy_ms = (6 * 8 * (2 + 1) - 1) * CONN_INTERVAL_UNITS * 1250 / 1000;
 	int err;
 
+	if (bk_sync_init()) {
+		FAIL("Central could not open the audit sync channel\n");
+		return;
+	}
 	initial_latency = 22U;
 	if (central_start()) {
 		return;
@@ -952,6 +963,7 @@ static void test_central_main_latency_instants(void)
 	}
 	SUBRATE_WAIT(subrate_factor == 1U);
 	k_sleep(K_SECONDS(2));
+	bk_sync_wait();
 
 	subrate.subrate_min = 8U;
 	subrate.subrate_max = 8U;
@@ -972,12 +984,20 @@ static void test_central_main_latency_instants(void)
 	phy = info.le.phy->tx_phy == BT_GAP_LE_PHY_2M ?
 		BT_CONN_LE_PHY_PARAM_1M : BT_CONN_LE_PHY_PARAM_2M;
 	phy_updated = false;
+	phy_start_ms = k_uptime_get();
 	err = bt_conn_le_phy_update(default_conn, phy);
 	if (err) {
 		FAIL("Subrated PHY update failed: %d\n", err);
 		return;
 	}
 	SUBRATE_WAIT(phy_updated);
+	phy_elapsed_ms = k_uptime_get() - phy_start_ms;
+	if (phy_elapsed_ms < min_phy_ms) {
+		FAIL("PHY completed before the subrated instant budget: %lld ms (minimum %lld)\n",
+		     (long long)phy_elapsed_ms, (long long)min_phy_ms);
+		return;
+	}
+	printk("Subrated PHY completed after %lld ms\n", (long long)phy_elapsed_ms);
 
 	conn_latency = UINT16_MAX;
 	err = bt_conn_le_param_update(default_conn, &params);
@@ -986,7 +1006,9 @@ static void test_central_main_latency_instants(void)
 		return;
 	}
 	SUBRATE_WAIT(conn_interval == CONN_INTERVAL_UNITS && conn_latency == 0U);
-	k_sleep(K_SECONDS(2));
+	/* The central's completion is the barrier for the peripheral's idle window. */
+	bk_sync_send();
+	bk_sync_wait();
 	if (!central_connected || subrate_factor != 8U || probe_read_latency() < 0) {
 		FAIL("Link or subrating lost after same-interval update\n");
 		return;

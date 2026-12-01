@@ -193,3 +193,23 @@ jobs:
           tests/bsim/bluetooth/ll/conn_subrate/tests_scripts/conn_subrate.sh
           tests/bsim/bluetooth/ll/conn_subrate/tests_scripts/conn_subrate_transitions.sh
           tests/bsim/bluetooth/ll/conn_subrate/tests_scripts/conn_subrate_extra.sh
+
+      - name: Verify the nRF52 test detects stale subrate latency
+        shell: bash
+        run: |
+          export ZEPHYR_BASE="${PWD}"
+          export EXECUTE_TIMEOUT=120
+          controller=subsys/bluetooth/controller/ll_sw/ull_conn.c
+          test "$(rg -c 'conn->subrate.peripheral_latency = latency;' "$controller")" = 1
+          trap 'git restore -- "$controller"' EXIT
+          sed -i '/conn->subrate.peripheral_latency = latency;/d' "$controller"
+          source tests/bsim/compile.source
+          INCR_BUILD=1 app=tests/bsim/bluetooth/ll/conn_subrate compile
+          wait_for_background_jobs
+          if tests/bsim/bluetooth/ll/conn_subrate/tests_scripts/conn_subrate_extra.sh               latency_instants > stale-latency.log 2>&1; then
+            echo "Stale-latency build unexpectedly passed"
+            cat stale-latency.log
+            exit 1
+          fi
+          cat stale-latency.log
+          rg 'Factor eight, updated latency zero: expected about 6 wakes, got [12]$' stale-latency.log

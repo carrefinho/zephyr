@@ -47,6 +47,11 @@ run_multi() {
   wait_for_background_jobs
 }
 
+if [[ "$1" == latency_instants ]]; then
+  run_scenario conn_subrate_latency_instants peripheral_latency_instants central_latency_instants
+  exit 0
+fi
+
 run_scenario conn_subrate_continuation peripheral_continuation central_continuation
 run_scenario conn_subrate_latency       peripheral_latency       central_latency
 run_scenario conn_subrate_latcount      peripheral_latency       central_lat_count
