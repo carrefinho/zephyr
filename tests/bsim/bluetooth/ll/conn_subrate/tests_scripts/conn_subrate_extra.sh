@@ -47,6 +47,11 @@ run_multi() {
   wait_for_background_jobs
 }
 
+if [[ "${1:-}" == transition_lost_ack ]]; then
+  run_scenario conn_subrate_transition_lost_ack peripheral_oddfactor central_transition_lost_ack
+  exit 0
+fi
+
 if [[ "$1" == latency_instants ]]; then
   run_scenario conn_subrate_latency_instants peripheral_latency_instants central_latency_instants
   exit 0

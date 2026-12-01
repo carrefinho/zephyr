@@ -11,6 +11,7 @@
 #include <zephyr/toolchain.h>
 #include <soc.h>
 
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 
 #include "hal/cpu.h"
@@ -60,9 +61,45 @@ static inline bool create_iq_report(struct lll_conn *lll, uint8_t rssi_ready,
 				    uint8_t packet_status);
 #endif /* CONFIG_BT_CTLR_DF_CONN_CTE_RX */
 
-#if defined(CONFIG_BT_CTLR_DF_CONN_CTE_TX)
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT) && defined(CONFIG_BT_CTLR_SUBRATING) && defined(CONFIG_BT_CENTRAL)
+#define TEST_SUBRATE_TRANSITION
+#endif
+
+#if defined(CONFIG_BT_CTLR_DF_CONN_CTE_TX) || defined(TEST_SUBRATE_TRANSITION)
 static struct pdu_data *get_last_tx_pdu(struct lll_conn *lll);
 #endif /* CONFIG_BT_CTLR_DF_CONN_CTE_TX */
+
+#if defined(TEST_SUBRATE_TRANSITION)
+__weak void ll_test_subrate_ind_tx(uint16_t event, uint16_t base, uint16_t factor)
+{
+	ARG_UNUSED(event);
+	ARG_UNUSED(base);
+	ARG_UNUSED(factor);
+}
+
+__weak bool ll_test_subrate_ind_ack_held(uint16_t factor)
+{
+	ARG_UNUSED(factor);
+	return false;
+}
+
+static const struct pdu_data_llctrl_subrate_ind *test_subrate_ind_get(struct lll_conn *lll)
+{
+	const struct pdu_data *pdu;
+
+	if (lll->role != BT_HCI_ROLE_CENTRAL || lll->empty) {
+		return NULL;
+	}
+
+	pdu = get_last_tx_pdu(lll);
+	if (pdu->ll_id != PDU_DATA_LLID_CTRL ||
+	    pdu->llctrl.opcode != PDU_DATA_LLCTRL_TYPE_SUBRATE_IND) {
+		return NULL;
+	}
+
+	return &pdu->llctrl.subrate_ind;
+}
+#endif
 
 static uint8_t crc_expire;
 static uint8_t crc_valid;
@@ -693,6 +730,16 @@ void lll_conn_isr_tx(void *param)
 
 	lll = param;
 
+#if defined(TEST_SUBRATE_TRANSITION)
+	const struct pdu_data_llctrl_subrate_ind *ind = test_subrate_ind_get(lll);
+
+	if (ind) {
+		ll_test_subrate_ind_tx(lll->event_counter - 1U,
+				       sys_le16_to_cpu(ind->subrate_base_event),
+				       sys_le16_to_cpu(ind->subrate_factor));
+	}
+#endif
+
 	/* setup tIFS switching */
 	radio_tmr_tifs_set(lll->tifs_tx_us);
 
@@ -1147,7 +1194,19 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 #endif
 
 	/* Ack for tx-ed data */
-	if (pdu_data_rx->nesn != lll->sn) {
+	bool tx_acked = pdu_data_rx->nesn != lll->sn;
+
+#if defined(TEST_SUBRATE_TRANSITION)
+	if (tx_acked) {
+		const struct pdu_data_llctrl_subrate_ind *ind = test_subrate_ind_get(lll);
+
+		if (ind && ll_test_subrate_ind_ack_held(sys_le16_to_cpu(ind->subrate_factor))) {
+			tx_acked = false;
+		}
+	}
+#endif
+
+	if (tx_acked) {
 		struct pdu_data *pdu_data_tx;
 		struct node_tx *tx;
 		memq_link_t *link;
@@ -1379,7 +1438,7 @@ static inline bool create_iq_report(struct lll_conn *lll, uint8_t rssi_ready, ui
 
 #endif /* CONFIG_BT_CTLR_DF_CONN_CTE_RX */
 
-#if defined(CONFIG_BT_CTLR_DF_CONN_CTE_TX)
+#if defined(CONFIG_BT_CTLR_DF_CONN_CTE_TX) || defined(TEST_SUBRATE_TRANSITION)
 /**
  * @brief Get latest transmitted pdu_data instance
  *
@@ -1402,4 +1461,4 @@ static struct pdu_data *get_last_tx_pdu(struct lll_conn *lll)
 
 	return p;
 }
-#endif /* CONFIG_BT_CTLR_DF_CONN_CTE_TX */
+#endif

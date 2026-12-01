@@ -910,6 +910,127 @@ static void test_central_main_phy(void)
 }
 
 #if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+#define TRANSITION_NEW_FACTOR 3U
+#define TRANSITION_EVENTS 20U
+
+static volatile bool transition_trace;
+static volatile bool transition_hold_ack;
+static volatile uint32_t transition_tx_mask;
+static volatile uint16_t transition_old_base;
+static volatile uint16_t transition_new_base;
+static volatile uint16_t transition_first_tx;
+static volatile uint16_t transition_held_ack_count;
+static volatile bool transition_old_seen;
+
+void ll_test_subrate_ind_tx(uint16_t event, uint16_t base, uint16_t factor)
+{
+	uint16_t offset;
+
+	if (!transition_trace) {
+		return;
+	}
+
+	if (factor == SUBRATE_ODD_FACTOR) {
+		transition_old_base = base;
+		transition_old_seen = true;
+		return;
+	}
+	if (factor != TRANSITION_NEW_FACTOR) {
+		return;
+	}
+
+	if (!transition_tx_mask) {
+		transition_first_tx = event;
+		transition_new_base = base;
+	}
+
+	offset = event - transition_first_tx;
+	if (offset <= TRANSITION_EVENTS) {
+		transition_tx_mask |= BIT(offset);
+	}
+}
+
+bool ll_test_subrate_ind_ack_held(uint16_t factor)
+{
+	if (transition_hold_ack && factor == TRANSITION_NEW_FACTOR) {
+		transition_held_ack_count++;
+		return true;
+	}
+
+	return false;
+}
+
+static void test_central_main_transition_lost_ack(void)
+{
+	struct bt_conn_le_subrate_param subrate = {
+		.subrate_min = TRANSITION_NEW_FACTOR,
+		.subrate_max = TRANSITION_NEW_FACTOR,
+		.supervision_timeout = CONN_TIMEOUT_UNITS,
+	};
+	uint32_t expected = BIT(0);
+	uint32_t actual;
+	int err;
+
+	transition_trace = true;
+	if (central_start()) {
+		return;
+	}
+	SUBRATE_WAIT(default_conn && subrate_factor == SUBRATE_ODD_FACTOR);
+	k_sleep(K_MSEC(300));
+
+	if (!transition_old_seen) {
+		FAIL("Radio trace missed the original subrate indication\n");
+		return;
+	}
+
+	transition_hold_ack = true;
+	err = bt_conn_le_subrate_request(default_conn, &subrate);
+	if (err) {
+		FAIL("Subrate transition request failed: %d\n", err);
+		return;
+	}
+
+	SUBRATE_WAIT(transition_tx_mask);
+	k_sleep(K_MSEC(TRANSITION_EVENTS * interval_to_ms(CONN_INTERVAL_UNITS)));
+
+	for (uint16_t offset = 1U; offset <= TRANSITION_EVENTS; offset++) {
+		uint16_t event = transition_first_tx + offset;
+		int16_t old_phase = (int16_t)(event - transition_old_base);
+		int16_t new_phase = (int16_t)(event - transition_new_base);
+
+		if (old_phase % (int16_t)SUBRATE_ODD_FACTOR == 0 ||
+		    new_phase % (int16_t)TRANSITION_NEW_FACTOR == 0) {
+			expected |= BIT(offset);
+		}
+	}
+
+	actual = transition_tx_mask;
+	printk("Subrate transition: first %u old base %u new base %u held ACKs %u\n",
+	       transition_first_tx, transition_old_base, transition_new_base,
+	       transition_held_ack_count);
+	printk("Subrate transition: expected TX mask 0x%06x, observed 0x%06x\n",
+	       expected, actual);
+
+	if (!central_connected || transition_held_ack_count == 0U ||
+	    subrate_factor != SUBRATE_ODD_FACTOR) {
+		FAIL("Did not hold an ACK while the Central retained the old schedule\n");
+		return;
+	}
+	if (actual != expected) {
+		FAIL("Subrate transition retransmissions differ from the union of anchors\n");
+		return;
+	}
+
+	transition_hold_ack = false;
+	SUBRATE_WAIT(subrate_factor == TRANSITION_NEW_FACTOR);
+	if (probe_read_latency() < 0) {
+		return;
+	}
+
+	PASS("Subrate retransmissions used both schedules until the ACK\n");
+	bs_trace_silent_exit(0);
+}
+
 static void test_central_main_latency_instants(void)
 {
 	struct bt_conn_le_subrate_param subrate = {
@@ -1846,6 +1967,13 @@ static const struct bst_test_instance test_central[] = {
 		.test_main_f = test_central_main_latency,
 	},
 #if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+	{
+		.test_id = "central_transition_lost_ack",
+		.test_descr = "Central: retransmit a subrate indication on both schedules until ACK.",
+		.test_pre_init_f = test_central_init,
+		.test_tick_f = test_central_tick,
+		.test_main_f = test_central_main_transition_lost_ack,
+	},
 	{
 		.test_id = "central_latency_instants",
 		.test_descr = "Central: disable subrating, change PHY while subrated, "
