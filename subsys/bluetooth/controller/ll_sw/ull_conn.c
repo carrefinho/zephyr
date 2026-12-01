@@ -1186,6 +1186,15 @@ int ull_conn_llcp(struct ll_conn *conn, uint32_t ticks_at_expire,
 }
 
 #if defined(CONFIG_BT_CTLR_SUBRATING)
+/* Signed distance keeps a nearby base in the right phase across counter wrap. */
+static uint16_t conn_subrate_phase(uint16_t event, uint16_t base, uint16_t factor)
+{
+	int16_t distance = (int16_t)(event - base);
+	int16_t phase = distance % (int16_t)factor;
+
+	return phase < 0 ? phase + factor : phase;
+}
+
 /* Connection-event scheduler for subrating (Core Spec Vol 6, Part B, 4.5.1).
  * Given the event that just completed, advance the rolling connSubrateBaseEvent
  * / continuation countdown and return the number of events to skip (the LLL
@@ -1207,18 +1216,7 @@ static uint16_t conn_subrate_latency_event(struct ll_conn *conn, uint8_t has_non
 	 * the next value, and trx_cnt>0 guarantees it ran.
 	 */
 	uint16_t event = lll->event_counter - 1U;
-	/* Position within the subrate cycle; phase 0 marks a subrated event. Only
-	 * (base_event mod factor) matters, so this stays consistent between Central
-	 * and Peripheral even though each applies the new parameters at a slightly
-	 * different event counter. Use the signed event distance so the phase is
-	 * correct even when base_event is still ahead of the counter (subrate_apply
-	 * seeds it a few events in the future) or the 16-bit counter has wrapped - a
-	 * plain unsigned (event - base) % factor is only right when factor divides
-	 * 65536 (i.e. powers of two).
-	 */
-	int16_t event_diff = (int16_t)(event - conn->subrate.base_event);
-	uint16_t phase = (uint16_t)(((event_diff % (int16_t)factor) + (int16_t)factor) %
-				    (int16_t)factor);
+	uint16_t phase = conn_subrate_phase(event, conn->subrate.base_event, factor);
 	uint16_t next_event;
 	bool next_is_subrated = true;
 
@@ -1265,6 +1263,48 @@ static uint16_t conn_subrate_latency_event(struct ll_conn *conn, uint8_t has_non
 
 	return (uint16_t)(next_event - event) - 1U;
 }
+
+#if defined(CONFIG_BT_CENTRAL)
+static void conn_subrate_transition_schedule(struct ll_conn *conn,
+					     const struct event_done_extra *done)
+{
+	struct lll_conn *lll = &conn->lll;
+	struct proc_ctx *ctx;
+	uint16_t event, old_factor, new_factor;
+	uint16_t old_phase, new_phase;
+
+	if (lll->role != BT_HCI_ROLE_CENTRAL) {
+		return;
+	}
+
+	ctx = llcp_subrate_awaiting_ack(conn);
+	if (!ctx) {
+		return;
+	}
+	ctx->data.subrate.indication_sent |= done->subrate_ind_sent;
+	if (!ctx->data.subrate.indication_sent || done->is_aborted) {
+		return;
+	}
+
+	event = lll->event_counter - 1U;
+	old_factor = conn->subrate.factor;
+	new_factor = ctx->data.subrate.subrate_factor;
+	old_phase = conn_subrate_phase(event, conn->subrate.base_event, old_factor);
+	new_phase = conn_subrate_phase(event, ctx->data.subrate.subrate_base_event, new_factor);
+
+	/* Keep both bases near the current event. The indication bytes in the
+	 * transmit queue stay unchanged for Link Layer retransmission.
+	 */
+	conn->subrate.base_event = event - old_phase;
+	ctx->data.subrate.subrate_base_event = event - new_phase;
+
+	/* Core Vol 6, Part B, 5.1.19 permits extra events when the new
+	 * continuation number is nonzero.
+	 */
+	lll->latency_event = ctx->data.subrate.continuation_number ? 0U :
+		MIN(old_factor - old_phase, new_factor - new_phase) - 1U;
+}
+#endif /* CONFIG_BT_CENTRAL */
 #endif /* CONFIG_BT_CTLR_SUBRATING */
 
 void ull_conn_done(struct node_rx_event_done *done)
@@ -1672,6 +1712,11 @@ void ull_conn_done(struct node_rx_event_done *done)
 		}
 	}
 #endif /* CONFIG_BT_CTLR_CONN_RSSI_EVENT */
+
+#if defined(CONFIG_BT_CTLR_SUBRATING) && defined(CONFIG_BT_CENTRAL)
+	/* The old/new schedule applies even on anchors with no peripheral RX. */
+	conn_subrate_transition_schedule(conn, &done->extra);
+#endif
 
 	/* check if latency needs update */
 	lazy = 0U;

@@ -539,6 +539,9 @@ struct event_done_extra {
 					 * continuation events (Vol 6, B, 4.5.1).
 					 */
 					uint8_t  has_nonempty_pdu:1;
+#if defined(CONFIG_BT_CENTRAL)
+					uint8_t  subrate_ind_sent:1;
+#endif
 #endif /* CONFIG_BT_CTLR_SUBRATING */
 #if defined(CONFIG_BT_CTLR_SYNC_ISO)
 					uint8_t  estab_failed:1;

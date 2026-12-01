@@ -61,11 +61,14 @@ static inline bool create_iq_report(struct lll_conn *lll, uint8_t rssi_ready,
 				    uint8_t packet_status);
 #endif /* CONFIG_BT_CTLR_DF_CONN_CTE_RX */
 
-#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT) && defined(CONFIG_BT_CTLR_SUBRATING) && defined(CONFIG_BT_CENTRAL)
+#if defined(CONFIG_BT_CTLR_SUBRATING) && defined(CONFIG_BT_CENTRAL)
+#define SUBRATE_TRANSITION
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
 #define TEST_SUBRATE_TRANSITION
 #endif
+#endif
 
-#if defined(CONFIG_BT_CTLR_DF_CONN_CTE_TX) || defined(TEST_SUBRATE_TRANSITION)
+#if defined(CONFIG_BT_CTLR_DF_CONN_CTE_TX) || defined(SUBRATE_TRANSITION)
 static struct pdu_data *get_last_tx_pdu(struct lll_conn *lll);
 #endif /* CONFIG_BT_CTLR_DF_CONN_CTE_TX */
 
@@ -82,8 +85,12 @@ __weak bool ll_test_subrate_ind_ack_held(uint16_t factor)
 	ARG_UNUSED(factor);
 	return false;
 }
+#endif
 
-static const struct pdu_data_llctrl_subrate_ind *test_subrate_ind_get(struct lll_conn *lll)
+#if defined(SUBRATE_TRANSITION)
+static bool subrate_ind_sent;
+
+static const struct pdu_data_llctrl_subrate_ind *subrate_ind_get(struct lll_conn *lll)
 {
 	const struct pdu_data *pdu;
 
@@ -211,6 +218,10 @@ void lll_conn_prepare_reset(void)
 	trx_busy_iteration = 0U;
 
 	SUBRATE_NONEMPTY_PDU_INIT();
+
+#if defined(SUBRATE_TRANSITION)
+	subrate_ind_sent = false;
+#endif
 
 #if defined(CONFIG_BT_CTLR_LE_ENC)
 	mic_state = LLL_CONN_MIC_NONE;
@@ -355,6 +366,9 @@ void lll_conn_abort_cb(struct lll_prepare_param *prepare_param, void *param)
 
 #if defined(CONFIG_BT_CTLR_SUBRATING)
 	e->has_nonempty_pdu = 0U;
+#if defined(SUBRATE_TRANSITION)
+	e->subrate_ind_sent = 0U;
+#endif
 #endif /* CONFIG_BT_CTLR_SUBRATING */
 
 #if defined(CONFIG_BT_CTLR_LE_ENC)
@@ -730,13 +744,16 @@ void lll_conn_isr_tx(void *param)
 
 	lll = param;
 
-#if defined(TEST_SUBRATE_TRANSITION)
-	const struct pdu_data_llctrl_subrate_ind *ind = test_subrate_ind_get(lll);
+#if defined(SUBRATE_TRANSITION)
+	const struct pdu_data_llctrl_subrate_ind *ind = subrate_ind_get(lll);
 
 	if (ind) {
+		subrate_ind_sent = true;
+#if defined(TEST_SUBRATE_TRANSITION)
 		ll_test_subrate_ind_tx(lll->event_counter - 1U,
 				       sys_le16_to_cpu(ind->subrate_base_event),
 				       sys_le16_to_cpu(ind->subrate_factor));
+#endif
 	}
 #endif
 
@@ -1129,6 +1146,9 @@ static void isr_done(void *param)
 
 #if defined(CONFIG_BT_CTLR_SUBRATING)
 	e->has_nonempty_pdu = has_nonempty_pdu;
+#if defined(SUBRATE_TRANSITION)
+	e->subrate_ind_sent = subrate_ind_sent;
+#endif
 #endif /* CONFIG_BT_CTLR_SUBRATING */
 
 #if defined(CONFIG_BT_CTLR_LE_ENC)
@@ -1198,7 +1218,7 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 
 #if defined(TEST_SUBRATE_TRANSITION)
 	if (tx_acked) {
-		const struct pdu_data_llctrl_subrate_ind *ind = test_subrate_ind_get(lll);
+		const struct pdu_data_llctrl_subrate_ind *ind = subrate_ind_get(lll);
 
 		if (ind && ll_test_subrate_ind_ack_held(sys_le16_to_cpu(ind->subrate_factor))) {
 			tx_acked = false;
@@ -1438,7 +1458,7 @@ static inline bool create_iq_report(struct lll_conn *lll, uint8_t rssi_ready, ui
 
 #endif /* CONFIG_BT_CTLR_DF_CONN_CTE_RX */
 
-#if defined(CONFIG_BT_CTLR_DF_CONN_CTE_TX) || defined(TEST_SUBRATE_TRANSITION)
+#if defined(CONFIG_BT_CTLR_DF_CONN_CTE_TX) || defined(SUBRATE_TRANSITION)
 /**
  * @brief Get latest transmitted pdu_data instance
  *

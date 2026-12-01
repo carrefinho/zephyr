@@ -365,6 +365,9 @@ struct proc_ctx {
 		/* Connection Subrate Update / Request Procedure */
 		struct {
 			uint8_t  error;
+#if defined(CONFIG_BT_CENTRAL)
+			bool     indication_sent;
+#endif
 			/* Requested parameters (from LL_SUBRATE_REQ / HCI) */
 			uint16_t subrate_factor_min;
 			uint16_t subrate_factor_max;
@@ -811,6 +814,9 @@ void llcp_rp_subrate_init_proc(struct proc_ctx *ctx);
 void llcp_rp_subrate_run(struct ll_conn *conn, struct proc_ctx *ctx, void *param);
 void llcp_rp_subrate_rx(struct ll_conn *conn, struct proc_ctx *ctx, struct node_rx_pdu *rx);
 void llcp_rp_subrate_tx_ack(struct ll_conn *conn, struct proc_ctx *ctx, struct node_tx *tx);
+#if defined(CONFIG_BT_CENTRAL)
+struct proc_ctx *llcp_subrate_awaiting_ack(struct ll_conn *conn);
+#endif
 #endif /* CONFIG_BT_CTLR_SUBRATING */
 
 #if defined(CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS)

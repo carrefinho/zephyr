@@ -138,6 +138,26 @@ enum {
 	RP_SUBRATE_EVT_ACK,
 };
 
+#if defined(CONFIG_BT_CENTRAL)
+struct proc_ctx *llcp_subrate_awaiting_ack(struct ll_conn *conn)
+{
+	struct proc_ctx *ctx = llcp_lr_peek(conn);
+
+	if (ctx && ctx->proc == PROC_SUBRATE_UPDATE &&
+	    ctx->state == LP_SUBRATE_STATE_WAIT_TX_ACK_SUBRATE_IND) {
+		return ctx;
+	}
+
+	ctx = llcp_rr_peek(conn);
+	if (ctx && ctx->proc == PROC_SUBRATE_UPDATE &&
+	    ctx->state == RP_SUBRATE_STATE_WAIT_TX_ACK_SUBRATE_IND) {
+		return ctx;
+	}
+
+	return NULL;
+}
+#endif /* CONFIG_BT_CENTRAL */
+
 /*
  * Shared helpers
  */
@@ -254,9 +274,6 @@ __maybe_unused static void subrate_ind_params_calc(struct ll_conn *conn, struct 
 /* Store the negotiated subrate parameters on the connection. The peripheral
  * connection-event scheduler in ull_conn_done() consumes conn->subrate.* to
  * skip to subrated events (5.1.19/5.1.20 + 4.5.1).
- * TODO(subrate-sched): Central-side event skipping and subrate transition mode
- * (listen on old (union) new subrated events until the IND is acked) are not yet
- * wired; the Central still transmits on every connection event.
  */
 static void subrate_apply(struct ll_conn *conn, struct proc_ctx *ctx)
 {
@@ -486,10 +503,7 @@ static void lp_subrate_st_wait_tx_ack_subrate_ind(struct ll_conn *conn, struct p
 {
 	switch (evt) {
 	case LP_SUBRATE_EVT_ACK:
-		/* IND acknowledged: leave subrate transition mode and apply.
-		 * TODO(subrate-sched): until the ack, the Central must keep listening on
-		 * both the old and the new subrated events (subrate transition mode).
-		 */
+		/* IND acknowledged: leave subrate transition mode and apply. */
 		subrate_apply(conn, ctx);
 		ctx->data.subrate.error = BT_HCI_ERR_SUCCESS;
 		if (llcp_ntf_alloc_is_available()) {
