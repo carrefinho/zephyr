@@ -152,6 +152,9 @@ jobs:
               source = source[:start] + source[end:commit] + source[start:end] + source[commit:]
           elif mutation == "cpr-overlap":
               replace("return conn_upd_curr == conn;", "return false;")
+          elif mutation == "indication-buffer":
+              replace("lp_subrate_ntf_complete(conn, ctx, true);\n\t\treturn;",
+                      "ctx->state = LP_SUBRATE_STATE_WAIT_NTF_AVAIL;\n\t\treturn;")
           elif mutation == "peer-notification":
               replace("if (!changed) {", "if (!changed && false) {")
           elif mutation == "supervision":
@@ -186,6 +189,7 @@ jobs:
           check_regression early-request test test_subrate_waits_for_feature_exchange 'Early subrate request rejected'
           check_regression cis-timeout test test_subrate_hci_timeout_respects_all_cis 'Accepted timeout equal to twice the longest CIS interval'
           check_regression cpr-overlap test test_subrate_waits_while_cpr_is_active 'Tx Q not empty'
+          check_regression indication-buffer peripheral_only test_two_indications_with_no_notification_buffers 'Ntf Q empty'
 
       - name: Upload twister output
         if: always()

@@ -505,6 +505,11 @@ ZTEST(subrate_periph_loc, test_subrate_periph_initiated)
 
 ZTEST(subrate_periph_loc, test_subrate_notification_waits_for_buffer)
 {
+	struct pdu_data_llctrl_unknown_rsp unknown = { .type = PDU_DATA_LLCTRL_TYPE_SUBRATE_REQ };
+	struct node_rx_subrate_change expected = {
+		.status = BT_HCI_ERR_UNSUPP_REMOTE_FEATURE,
+		.supervision_timeout = SUPERVISION_TIMEOUT,
+	};
 	struct node_rx_pdu *reserved = NULL;
 	struct node_rx_pdu *ntf;
 	struct node_tx *tx;
@@ -526,9 +531,8 @@ ZTEST(subrate_periph_loc, test_subrate_notification_waits_for_buffer)
 	zassert_not_null(reserved);
 
 	event_prepare(&conn);
-	lt_tx(LL_SUBRATE_IND, &conn, &in_ind);
+	lt_tx(LL_UNKNOWN_RSP, &conn, &unknown);
 	event_done(&conn);
-	zassert_equal(conn.subrate.factor, SUBRATE_MAX);
 	ut_rx_q_is_empty();
 
 	event_prepare(&conn);
@@ -538,9 +542,47 @@ ZTEST(subrate_periph_loc, test_subrate_notification_waits_for_buffer)
 	release_ntf(reserved);
 	event_prepare(&conn);
 	event_done(&conn);
-	ut_rx_node(NODE_SUBRATE_CHANGE, &ntf, &exp_ntf);
+	ut_rx_node(NODE_SUBRATE_CHANGE, &ntf, &expected);
 	ut_rx_q_is_empty();
 	release_ntf(ntf);
+	zassert_equal(llcp_ctx_buffers_free(), test_ctx_buffers_cnt());
+}
+
+ZTEST(subrate_periph_loc, test_two_indications_with_no_notification_buffers)
+{
+	struct pdu_data_llctrl_subrate_ind later = in_ind;
+	struct node_rx_subrate_change expected = exp_ntf;
+	struct node_rx_pdu *ntf;
+	struct node_tx *tx;
+
+	test_set_role(&conn, BT_HCI_ROLE_PERIPHERAL);
+	ull_cp_state_set(&conn, ULL_CP_CONNECTED);
+	zassert_equal(ull_cp_subrate_req(&conn, SUBRATE_MIN, SUBRATE_MAX, MAX_LATENCY,
+				       CONT_NUMBER, SUBRATE_TO), BT_HCI_ERR_SUCCESS);
+	event_prepare(&conn);
+	lt_rx(LL_SUBRATE_REQ, &conn, &tx, &exp_req);
+	event_done(&conn);
+	ull_cp_release_tx(&conn, tx);
+
+	while (ll_pdu_rx_alloc_peek(1)) {
+		(void)ll_pdu_rx_alloc();
+	}
+
+	event_prepare(&conn);
+	lt_tx(LL_SUBRATE_IND, &conn, &in_ind);
+	event_done(&conn);
+	ut_rx_node(NODE_SUBRATE_CHANGE, &ntf, &expected);
+	release_ntf(ntf);
+
+	later.subrate_factor = SUBRATE_MAX - 1U;
+	expected.subrate_factor = later.subrate_factor;
+	event_prepare(&conn);
+	lt_tx(LL_SUBRATE_IND, &conn, &later);
+	event_done(&conn);
+	zassert_equal(conn.subrate.factor, later.subrate_factor);
+	ut_rx_node(NODE_SUBRATE_CHANGE, &ntf, &expected);
+	release_ntf(ntf);
+	ut_rx_q_is_empty();
 	zassert_equal(llcp_ctx_buffers_free(), test_ctx_buffers_cnt());
 }
 

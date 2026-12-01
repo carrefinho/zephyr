@@ -311,7 +311,7 @@ static void subrate_apply(struct ll_conn *conn, struct proc_ctx *ctx)
 	conn->supervision_timeout = ctx->data.subrate.timeout;
 }
 
-static void subrate_ntf(struct ll_conn *conn, struct proc_ctx *ctx)
+static void subrate_ntf(struct ll_conn *conn, struct proc_ctx *ctx, bool piggy_back)
 {
 	struct node_rx_pdu *ntf;
 	struct node_rx_subrate_change *sr;
@@ -330,7 +330,10 @@ static void subrate_ntf(struct ll_conn *conn, struct proc_ctx *ctx)
 	sr->continuation_number = conn->subrate.continuation_number;
 	sr->supervision_timeout = conn->supervision_timeout;
 
-	ll_rx_put_sched(ntf->hdr.link, ntf);
+	/* The RX return path delivers an indication reused for notification. */
+	if (!piggy_back) {
+		ll_rx_put_sched(ntf->hdr.link, ntf);
+	}
 }
 
 /*
@@ -380,9 +383,9 @@ static void lp_subrate_complete(struct ll_conn *conn, struct proc_ctx *ctx)
 	ctx->state = LP_SUBRATE_STATE_IDLE;
 }
 
-static void lp_subrate_ntf_complete(struct ll_conn *conn, struct proc_ctx *ctx)
+static void lp_subrate_ntf_complete(struct ll_conn *conn, struct proc_ctx *ctx, bool piggy_back)
 {
-	subrate_ntf(conn, ctx);
+	subrate_ntf(conn, ctx, piggy_back);
 	lp_subrate_complete(conn, ctx);
 }
 
@@ -435,7 +438,7 @@ static void lp_subrate_st_idle(struct ll_conn *conn, struct proc_ctx *ctx, uint8
 				ctx->data.subrate.error = BT_HCI_ERR_UNSUPP_REMOTE_FEATURE;
 				if (llcp_ntf_alloc_is_available()) {
 					ctx->node_ref.rx = llcp_ntf_alloc();
-					lp_subrate_ntf_complete(conn, ctx);
+					lp_subrate_ntf_complete(conn, ctx, false);
 				} else {
 					ctx->state = LP_SUBRATE_STATE_WAIT_NTF_AVAIL;
 				}
@@ -483,7 +486,8 @@ static void lp_subrate_st_wait_rx_subrate_ind(struct ll_conn *conn, struct proc_
 		llcp_pdu_decode_subrate_ind(ctx, pdu);
 		subrate_apply(conn, ctx);
 		ctx->data.subrate.error = BT_HCI_ERR_SUCCESS;
-		break;
+		lp_subrate_ntf_complete(conn, ctx, true);
+		return;
 	case LP_SUBRATE_EVT_UNKNOWN:
 		/* Peer does not support the feature; disable locally */
 		feature_unmask_features(conn, LL_FEAT_BIT_CONN_SUBRATING);
@@ -496,12 +500,12 @@ static void lp_subrate_st_wait_rx_subrate_ind(struct ll_conn *conn, struct proc_
 		return;
 	}
 
-	/* Emit the Subrate Change notification on a freshly allocated node (the
-	 * incoming PDU node is released by the framework).
-	 */
+	/* A failed request may wait for a buffer, but no longer owns PDUs. */
+	ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
+	ctx->tx_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
 	if (llcp_ntf_alloc_is_available()) {
 		ctx->node_ref.rx = llcp_ntf_alloc();
-		lp_subrate_ntf_complete(conn, ctx);
+		lp_subrate_ntf_complete(conn, ctx, false);
 	} else {
 		ctx->state = LP_SUBRATE_STATE_WAIT_NTF_AVAIL;
 	}
@@ -531,7 +535,7 @@ static void lp_subrate_st_wait_tx_ack_subrate_ind(struct ll_conn *conn, struct p
 		ctx->data.subrate.error = BT_HCI_ERR_SUCCESS;
 		if (llcp_ntf_alloc_is_available()) {
 			ctx->node_ref.rx = llcp_ntf_alloc();
-			lp_subrate_ntf_complete(conn, ctx);
+			lp_subrate_ntf_complete(conn, ctx, false);
 		} else {
 			ctx->state = LP_SUBRATE_STATE_WAIT_NTF_AVAIL;
 		}
@@ -549,7 +553,7 @@ static void lp_subrate_st_wait_ntf_avail(struct ll_conn *conn, struct proc_ctx *
 	case LP_SUBRATE_EVT_RUN:
 		if (llcp_ntf_alloc_is_available()) {
 			ctx->node_ref.rx = llcp_ntf_alloc();
-			lp_subrate_ntf_complete(conn, ctx);
+			lp_subrate_ntf_complete(conn, ctx, false);
 		}
 		break;
 	default:
@@ -671,13 +675,13 @@ static void rp_subrate_complete(struct ll_conn *conn, struct proc_ctx *ctx)
 	ctx->state = RP_SUBRATE_STATE_IDLE;
 }
 
-static void rp_subrate_ntf_complete(struct ll_conn *conn, struct proc_ctx *ctx)
+static void rp_subrate_ntf_complete(struct ll_conn *conn, struct proc_ctx *ctx, bool piggy_back)
 {
-	subrate_ntf(conn, ctx);
+	subrate_ntf(conn, ctx, piggy_back);
 	rp_subrate_complete(conn, ctx);
 }
 
-static void rp_subrate_apply(struct ll_conn *conn, struct proc_ctx *ctx)
+static void rp_subrate_apply(struct ll_conn *conn, struct proc_ctx *ctx, bool received)
 {
 	/* The HCI event excludes the base event, which may change independently. */
 	bool changed = conn->subrate.factor != ctx->data.subrate.subrate_factor ||
@@ -689,9 +693,11 @@ static void rp_subrate_apply(struct ll_conn *conn, struct proc_ctx *ctx)
 	ctx->data.subrate.error = BT_HCI_ERR_SUCCESS;
 	if (!changed) {
 		rp_subrate_complete(conn, ctx);
+	} else if (received) {
+		rp_subrate_ntf_complete(conn, ctx, true);
 	} else if (llcp_ntf_alloc_is_available()) {
 		ctx->node_ref.rx = llcp_ntf_alloc();
-		rp_subrate_ntf_complete(conn, ctx);
+		rp_subrate_ntf_complete(conn, ctx, false);
 	} else {
 		ctx->state = RP_SUBRATE_STATE_WAIT_NTF_AVAIL;
 	}
@@ -776,7 +782,7 @@ static void rp_subrate_st_wait_tx_ack_subrate_ind(struct ll_conn *conn, struct p
 {
 	switch (evt) {
 	case RP_SUBRATE_EVT_ACK:
-		rp_subrate_apply(conn, ctx);
+		rp_subrate_apply(conn, ctx, false);
 		break;
 	default:
 		break;
@@ -792,7 +798,7 @@ static void rp_subrate_st_wait_rx_subrate_ind(struct ll_conn *conn, struct proc_
 	case RP_SUBRATE_EVT_SUBRATE_IND:
 		/* Peripheral shall accept and apply immediately on receipt (5.1.19) */
 		llcp_pdu_decode_subrate_ind(ctx, (struct pdu_data *)param);
-		rp_subrate_apply(conn, ctx);
+		rp_subrate_apply(conn, ctx, true);
 		break;
 	default:
 		break;
@@ -807,7 +813,7 @@ static void rp_subrate_st_wait_ntf_avail(struct ll_conn *conn, struct proc_ctx *
 	case RP_SUBRATE_EVT_RUN:
 		if (llcp_ntf_alloc_is_available()) {
 			ctx->node_ref.rx = llcp_ntf_alloc();
-			rp_subrate_ntf_complete(conn, ctx);
+			rp_subrate_ntf_complete(conn, ctx, false);
 		}
 		break;
 	default:
