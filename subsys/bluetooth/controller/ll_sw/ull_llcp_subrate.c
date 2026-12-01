@@ -142,13 +142,21 @@ enum {
  * Shared helpers
  */
 
-/* Compute the new connSubrateBaseEvent (Central only). The base event is placed a
- * few connection events into the future so both devices converge on the same phase.
- * TODO(subrate-sched): apply the S[15:14] = E[15:14] wrap-handling rule (5.1.19).
+/* Core Vol 6, Part B, 5.1.19 uses the top two bits of the event counter
+ * when the indication is first queued to disambiguate the phase after wrap.
  */
-static uint16_t subrate_base_event_calc(struct ll_conn *conn)
+static uint16_t subrate_base_event_calc(struct ll_conn *conn, uint16_t factor)
 {
-	return ull_conn_event_counter(conn) + SUBRATE_BASE_EVENT_DELTA;
+	uint16_t event = ull_conn_event_counter(conn);
+	uint16_t epoch_end = event | BIT_MASK(14);
+	uint32_t base = (uint32_t)event + SUBRATE_BASE_EVENT_DELTA;
+
+	if (base > epoch_end) {
+		/* Preserve the selected phase in the queue event's epoch. */
+		base -= DIV_ROUND_UP(base - epoch_end, factor) * factor;
+	}
+
+	return (uint16_t)base;
 }
 
 /* Validate a received LL_SUBRATE_REQ against the Host-provided acceptable
@@ -210,7 +218,6 @@ __maybe_unused static bool subrate_req_negotiate(struct ll_conn *conn, struct pr
 	ctx->data.subrate.latency = latency;
 	ctx->data.subrate.continuation_number = cont;
 	ctx->data.subrate.timeout = timeout;
-	ctx->data.subrate.subrate_base_event = subrate_base_event_calc(conn);
 
 	return true;
 }
@@ -240,7 +247,7 @@ __maybe_unused static void subrate_ind_params_calc(struct ll_conn *conn, struct 
 	ctx->data.subrate.latency = latency;
 	ctx->data.subrate.continuation_number = cont;
 	/* timeout already in ctx from the Host request */
-	ctx->data.subrate.subrate_base_event = subrate_base_event_calc(conn);
+	ctx->data.subrate.subrate_base_event = subrate_base_event_calc(conn, factor);
 }
 
 /* Store the negotiated subrate parameters on the connection. The peripheral
@@ -648,6 +655,8 @@ static void rp_subrate_send_subrate_ind(struct ll_conn *conn, struct proc_ctx *c
 	if (llcp_rr_ispaused(conn) || !llcp_tx_alloc_peek(conn, ctx)) {
 		ctx->state = RP_SUBRATE_STATE_WAIT_TX_SUBRATE_IND;
 	} else {
+		ctx->data.subrate.subrate_base_event =
+			subrate_base_event_calc(conn, ctx->data.subrate.subrate_factor);
 		rp_subrate_tx(conn, ctx, PDU_DATA_LLCTRL_TYPE_SUBRATE_IND);
 		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
 		ctx->state = RP_SUBRATE_STATE_WAIT_TX_ACK_SUBRATE_IND;

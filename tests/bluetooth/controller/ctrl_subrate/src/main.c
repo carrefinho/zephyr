@@ -177,6 +177,43 @@ ZTEST(subrate_central_loc, test_subrate_central_initiated)
 		      llcp_ctx_buffers_free());
 }
 
+ZTEST(subrate_central_loc, test_subrate_base_at_counter_wrap)
+{
+	struct pdu_data_llctrl_subrate_ind ind = exp_ind;
+	struct node_rx_subrate_change expected = exp_ntf;
+	struct node_tx *tx;
+	struct node_rx_pdu *ntf;
+	struct pdu_data *pdu;
+
+	test_set_role(&conn, BT_HCI_ROLE_CENTRAL);
+	ull_cp_state_set(&conn, ULL_CP_CONNECTED);
+	conn.llcp.fex.features_peer |= BIT64(BT_LE_FEAT_BIT_CONN_SUBRATING_HOST_SUPP);
+	conn.lll.event_counter = 65532U;
+	ind.subrate_factor = 10U;
+	expected.subrate_factor = 10U;
+
+	zassert_equal(ull_cp_subrate_req(&conn, 10U, 10U, MAX_LATENCY, CONT_NUMBER,
+				       SUBRATE_TO), BT_HCI_ERR_SUCCESS);
+
+	event_prepare(&conn);
+	lt_rx(LL_SUBRATE_IND, &conn, &tx, &ind);
+	pdu = (struct pdu_data *)tx->pdu;
+	/* 65532 + 6 - 10 has the intended phase and the queue event's epoch. */
+	zassert_equal(sys_le16_to_cpu(pdu->llctrl.subrate_ind.subrate_base_event), 65528U);
+	event_done(&conn);
+	zassert_equal(conn.subrate.factor, 0U, "Applied before the ACK");
+
+	conn.lll.event_counter = 6U;
+	event_prepare(&conn);
+	event_tx_ack(&conn, tx);
+	event_done(&conn);
+	ull_cp_release_tx(&conn, tx);
+	zassert_equal(conn.subrate.base_event, 2U, "Phase changed across counter wrap");
+	ut_rx_node(NODE_SUBRATE_CHANGE, &ntf, &expected);
+	ut_rx_q_is_empty();
+	release_ntf(ntf);
+}
+
 /*
  * Peripheral-initiated Connection Subrate Request (Core Spec 5.1.20).
  * Host requests subrating; Peripheral sends LL_SUBRATE_REQ and applies the
@@ -247,6 +284,65 @@ ZTEST(subrate_central_rem, test_subrate_central_responds)
 	release_ntf(ntf);
 	zassert_equal(llcp_ctx_buffers_free(), test_ctx_buffers_cnt(), "Free CTX buffers %d",
 		      llcp_ctx_buffers_free());
+}
+
+ZTEST(subrate_central_rem, test_subrate_base_uses_deferred_queue_event)
+{
+	struct pdu_data_llctrl_subrate_req req = in_req;
+	struct pdu_data_llctrl_subrate_ind ind = exp_ind;
+	struct node_rx_subrate_change expected = exp_ntf;
+	struct node_tx *tx;
+	struct node_rx_pdu *ntf;
+	struct pdu_data *pdu;
+
+	test_set_role(&conn, BT_HCI_ROLE_CENTRAL);
+	ull_cp_state_set(&conn, ULL_CP_CONNECTED);
+	req.subrate_factor_min = 10U;
+	req.subrate_factor_max = 10U;
+	ind.subrate_factor = 10U;
+	expected.subrate_factor = 10U;
+	conn.lll.event_counter = 65532U;
+
+	llcp_rr_pause(&conn);
+	event_prepare(&conn);
+	lt_tx(LL_SUBRATE_REQ, &conn, &req);
+	event_done(&conn);
+	lt_rx_q_is_empty(&conn);
+
+	conn.lll.event_counter = 6U;
+	llcp_rr_resume(&conn);
+	event_prepare(&conn);
+	lt_rx(LL_SUBRATE_IND, &conn, &tx, &ind);
+	pdu = (struct pdu_data *)tx->pdu;
+	zassert_equal(sys_le16_to_cpu(pdu->llctrl.subrate_ind.subrate_base_event), 12U);
+	event_tx_ack(&conn, tx);
+	event_done(&conn);
+	ull_cp_release_tx(&conn, tx);
+	ut_rx_node(NODE_SUBRATE_CHANGE, &ntf, &expected);
+	ut_rx_q_is_empty();
+	release_ntf(ntf);
+}
+
+ZTEST(subrate_periph_rem, test_subrate_base_received_after_counter_wrap)
+{
+	struct pdu_data_llctrl_subrate_ind ind = in_ind;
+	struct node_rx_subrate_change expected = exp_ntf;
+	struct node_rx_pdu *ntf;
+
+	test_set_role(&conn, BT_HCI_ROLE_PERIPHERAL);
+	ull_cp_state_set(&conn, ULL_CP_CONNECTED);
+	conn.lll.event_counter = 6U;
+	ind.subrate_factor = 10U;
+	ind.subrate_base_event = 65528U;
+	expected.subrate_factor = 10U;
+
+	event_prepare(&conn);
+	lt_tx(LL_SUBRATE_IND, &conn, &ind);
+	event_done(&conn);
+	zassert_equal(conn.subrate.base_event, 2U, "Peripheral chose the wrong phase");
+	ut_rx_node(NODE_SUBRATE_CHANGE, &ntf, &expected);
+	ut_rx_q_is_empty();
+	release_ntf(ntf);
 }
 
 /*
