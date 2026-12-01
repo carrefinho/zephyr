@@ -120,19 +120,12 @@ jobs:
           app=tests/bsim/bluetooth/ll/conn_subrate compile
           wait_for_background_jobs
 
-      - name: Reproduce early supervision expiry on the 4.1 controller
+      - name: Check supervision expiry after controlled receive loss (nRF52)
         shell: bash
         run: |
           export ZEPHYR_BASE="${PWD}"
           export EXECUTE_TIMEOUT=120
-          scenario=tests/bsim/bluetooth/ll/conn_subrate/tests_scripts/conn_subrate_extra.sh
-          if "$scenario" supervision_rx_loss > supervision-rx-loss.log 2>&1; then
-            cat supervision-rx-loss.log
-            echo "The original accounting unexpectedly passed the timing check"
-            exit 1
-          fi
-          cat supervision-rx-loss.log
-          grep -F '4.1 supervision expired early after RX loss' supervision-rx-loss.log
+          tests/bsim/bluetooth/ll/conn_subrate/tests_scripts/conn_subrate_extra.sh supervision_rx_loss
 
       - name: Run subrating bsim scenarios (nRF52)
         shell: bash
