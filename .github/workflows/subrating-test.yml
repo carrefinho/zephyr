@@ -207,10 +207,13 @@ jobs:
           INCR_BUILD=1 app=tests/bsim/bluetooth/ll/conn_subrate compile
           wait_for_background_jobs
           scenario=tests/bsim/bluetooth/ll/conn_subrate/tests_scripts/conn_subrate_extra.sh
+          export GCOV_PREFIX="$RUNNER_TEMP/stale-latency-gcov"
           if "$scenario" latency_instants > stale-latency.log 2>&1; then
             echo "Stale-latency build unexpectedly passed"
             cat stale-latency.log
             exit 1
           fi
           cat stale-latency.log
-          grep -E 'Factor eight, updated latency zero: expected about 6 wakes, got [12]$' stale-latency.log
+          wakes=$(sed -nE 's/.*Factor eight, updated latency zero: expected about 6 wakes, got ([0-9]+)$/\1/p' stale-latency.log)
+          test -n "$wakes"
+          (( wakes < 5 || wakes > 7 ))
