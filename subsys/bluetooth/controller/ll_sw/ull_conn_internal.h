@@ -86,6 +86,10 @@ void ull_conn_past_sender_offset_request(struct ll_conn *conn);
 
 uint16_t ull_conn_event_counter_at_prepare(const struct ll_conn *conn);
 uint16_t ull_conn_event_counter(struct ll_conn *conn);
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+bool ull_conn_subrate_cis_timeout_valid(struct ll_conn *conn, uint16_t timeout);
+#endif
+
 uint16_t ull_conn_instant_delta(const struct ll_conn *conn, uint16_t events);
 
 void ull_conn_update_parameters(struct ll_conn *conn, uint8_t is_cu_proc,

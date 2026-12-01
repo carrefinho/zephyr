@@ -58,8 +58,36 @@
 
 static struct ll_conn conn;
 
+#if defined(CONFIG_BT_CENTRAL) && defined(CONFIG_BT_CTLR_CONN_ISO)
+static struct ll_conn *cis_acl;
+static struct ll_conn_iso_group cis_groups[] = {
+	{ .iso_interval = 60U },
+	{ .iso_interval = 80U }, /* 100 ms, requires a timeout strictly above 200 ms. */
+};
+static struct ll_conn_iso_stream cis_streams[] = {
+	{ .group = &cis_groups[0] },
+	{ .group = &cis_groups[1] },
+};
+
+struct ll_conn_iso_stream *ll_conn_iso_stream_get_by_acl(struct ll_conn *acl, uint16_t *iter)
+{
+	if (acl != cis_acl) {
+		return NULL;
+	}
+	if (!iter) {
+		return &cis_streams[0];
+	}
+	++*iter; /* UINT16_MAX denotes the first lookup. */
+	return *iter < ARRAY_SIZE(cis_streams) ? &cis_streams[*iter] : NULL;
+}
+#endif
+
+
 static void subrate_setup(void *data)
 {
+#if defined(CONFIG_BT_CENTRAL) && defined(CONFIG_BT_CTLR_CONN_ISO)
+	cis_acl = NULL;
+#endif
 	test_setup(&conn);
 
 	struct lll_conn *lll = &conn.lll;
@@ -277,6 +305,58 @@ ZTEST(subrate_central_loc, test_subrate_failed_command_preserves_acceptable_rang
 	link->lll.handle = UINT16_MAX;
 	ll_conn_release(link);
 }
+
+#if defined(CONFIG_BT_CENTRAL) && defined(CONFIG_BT_CTLR_CONN_ISO)
+ZTEST(subrate_central_loc, test_subrate_hci_timeout_respects_all_cis)
+{
+	struct ll_conn *link = ll_conn_acquire();
+	uint16_t handle;
+
+	zassert_not_null(link);
+	handle = ll_conn_handle_get(link);
+	link->lll.handle = handle;
+	link->lll.role = BT_HCI_ROLE_CENTRAL;
+	link->lll.interval = INTERVAL;
+	ull_llcp_init(link);
+	link->llcp.fex.valid = 1U;
+	link->llcp.fex.features_peer = BIT64(BT_LE_FEAT_BIT_CONN_SUBRATING_HOST_SUPP);
+	cis_acl = link;
+
+	zassert_equal(ll_subrate_req(handle, 1U, 4U, 0U, 0U, 20U), BT_HCI_ERR_INVALID_PARAM,
+		      "Accepted timeout equal to twice the longest CIS interval");
+	zassert_true(ull_conn_subrate_cis_timeout_valid(link, 21U));
+
+	cis_acl = NULL;
+	link->lll.handle = UINT16_MAX;
+	ll_conn_release(link);
+}
+
+ZTEST(subrate_central_rem, test_subrate_peer_timeout_respects_all_cis)
+{
+	struct pdu_data_llctrl_subrate_req req = in_req;
+	struct pdu_data_llctrl_reject_ext_ind reject = {
+		.reject_opcode = PDU_DATA_LLCTRL_TYPE_SUBRATE_REQ,
+		.error_code = BT_HCI_ERR_UNSUPP_LL_PARAM_VAL,
+	};
+	struct node_tx *tx;
+
+	test_set_role(&conn, BT_HCI_ROLE_CENTRAL);
+	ull_cp_state_set(&conn, ULL_CP_CONNECTED);
+	cis_acl = &conn;
+	req.timeout = 20U;
+
+	event_prepare(&conn);
+	lt_tx(LL_SUBRATE_REQ, &conn, &req);
+	event_done(&conn);
+	event_prepare(&conn);
+	lt_rx(LL_REJECT_EXT_IND, &conn, &tx, &reject);
+	lt_rx_q_is_empty(&conn);
+	event_done(&conn);
+	ull_cp_release_tx(&conn, tx);
+	ut_rx_q_is_empty();
+	zassert_equal(llcp_ctx_buffers_free(), test_ctx_buffers_cnt());
+}
+#endif
 
 ZTEST(subrate_central_loc, test_subrate_base_at_counter_wrap)
 {

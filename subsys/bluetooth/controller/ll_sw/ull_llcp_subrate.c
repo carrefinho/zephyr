@@ -234,6 +234,9 @@ __maybe_unused static bool subrate_req_negotiate(struct ll_conn *conn, struct pr
 
 	cont = MIN(MAX(acc_cont, req_cont), (uint16_t)(factor - 1U));
 	timeout = MIN(req_timeout, acc_timeout);
+	if (!ull_conn_subrate_cis_timeout_valid(conn, timeout)) {
+		return false;
+	}
 
 	ctx->data.subrate.subrate_factor = factor;
 	ctx->data.subrate.latency = latency;

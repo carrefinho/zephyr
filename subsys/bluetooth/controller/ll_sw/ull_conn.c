@@ -366,6 +366,22 @@ uint8_t ll_conn_update(uint16_t handle, uint8_t cmd, uint8_t status, uint16_t in
 }
 
 #if defined(CONFIG_BT_CTLR_SUBRATING)
+bool ull_conn_subrate_cis_timeout_valid(struct ll_conn *conn, uint16_t timeout)
+{
+#if defined(CONFIG_BT_CTLR_CONN_ISO)
+	const uint32_t timeout_us = timeout * 10U * USEC_PER_MSEC;
+	struct ll_conn_iso_stream *cis;
+	uint16_t iter = UINT16_MAX;
+
+	while ((cis = ll_conn_iso_stream_get_by_acl(conn, &iter))) {
+		if (2U * cis->group->iso_interval * ISO_INT_UNIT_US >= timeout_us) {
+			return false;
+		}
+	}
+#endif
+	return true;
+}
+
 uint8_t ll_subrate_req(uint16_t handle, uint16_t subrate_min, uint16_t subrate_max,
 		       uint16_t max_latency, uint16_t continuation_number,
 		       uint16_t supervision_timeout)
@@ -397,6 +413,10 @@ uint8_t ll_subrate_req(uint16_t handle, uint16_t subrate_min, uint16_t subrate_m
 	 */
 	if (((uint32_t)conn->lll.interval * subrate_max * (max_latency + 1U)) >=
 	    ((uint32_t)supervision_timeout * 4U)) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	if (!ull_conn_subrate_cis_timeout_valid(conn, supervision_timeout)) {
 		return BT_HCI_ERR_INVALID_PARAM;
 	}
 
