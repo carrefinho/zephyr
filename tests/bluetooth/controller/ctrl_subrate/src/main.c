@@ -328,6 +328,39 @@ ZTEST(subrate_central_rem, test_subrate_central_responds)
 		      llcp_ctx_buffers_free());
 }
 
+ZTEST(subrate_central_rem, test_subrate_selection_respects_supervision_timeout)
+{
+	struct pdu_data_llctrl_subrate_req req = in_req;
+	struct pdu_data_llctrl_subrate_ind ind = exp_ind;
+	struct node_rx_subrate_change expected = exp_ntf;
+	struct node_tx *tx;
+	struct node_rx_pdu *ntf;
+
+	test_set_role(&conn, BT_HCI_ROLE_CENTRAL);
+	ull_cp_state_set(&conn, ULL_CP_CONNECTED);
+	conn.lll.interval = 24U; /* 30 ms */
+	req.timeout = 18U; /* 180 ms */
+	/* Factor 3 would hit equality: 2 * 30 ms * 3 == 180 ms. */
+	ind.subrate_factor = 2U;
+	ind.timeout = req.timeout;
+	expected.subrate_factor = ind.subrate_factor;
+	expected.supervision_timeout = ind.timeout;
+
+	event_prepare(&conn);
+	lt_tx(LL_SUBRATE_REQ, &conn, &req);
+	event_done(&conn);
+
+	event_prepare(&conn);
+	lt_rx(LL_SUBRATE_IND, &conn, &tx, &ind);
+	lt_rx_q_is_empty(&conn);
+	event_tx_ack(&conn, tx);
+	event_done(&conn);
+	ull_cp_release_tx(&conn, tx);
+	ut_rx_node(NODE_SUBRATE_CHANGE, &ntf, &expected);
+	ut_rx_q_is_empty();
+	release_ntf(ntf);
+}
+
 ZTEST(subrate_central_rem, test_subrate_base_uses_deferred_queue_event)
 {
 	struct pdu_data_llctrl_subrate_req req = in_req;

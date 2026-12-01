@@ -178,6 +178,7 @@ __maybe_unused static bool subrate_req_negotiate(struct ll_conn *conn, struct pr
 	const uint16_t acc_timeout = conn->subrate.acc_supervision_timeout;
 	const uint16_t acc_cont = conn->subrate.acc_continuation_number;
 
+	uint32_t max_events;
 	uint16_t factor;
 	uint16_t latency;
 	uint16_t cont;
@@ -198,18 +199,18 @@ __maybe_unused static bool subrate_req_negotiate(struct ll_conn *conn, struct pr
 		return false;
 	}
 
-	/* Negotiated values within the overlap of acceptable and requested ranges */
-	factor = MIN(acc_max, req_max);
-	factor = MAX(factor, MAX(acc_min, req_min));
-	if ((factor < SUBRATE_FACTOR_MIN) || (factor > SUBRATE_FACTOR_MAX)) {
+	/* The selected factor and latency must also satisfy the strict timeout
+	 * bound. Subtract one before dividing to exclude equality.
+	 */
+	max_events = MIN(SUBRATE_FACTOR_LATENCY_PRODUCT_MAX,
+			 ((uint32_t)req_timeout * 4U - 1U) / conn->lll.interval);
+	factor = MIN(MIN(acc_max, req_max), max_events);
+	if (factor < MAX(acc_min, req_min) ||
+	    factor < SUBRATE_FACTOR_MIN || factor > SUBRATE_FACTOR_MAX) {
 		return false;
 	}
 
-	latency = MIN(req_latency, acc_latency);
-	/* factor * (latency + 1) shall be <= 500 */
-	if (factor * (latency + 1U) > SUBRATE_FACTOR_LATENCY_PRODUCT_MAX) {
-		latency = (SUBRATE_FACTOR_LATENCY_PRODUCT_MAX / factor) - 1U;
-	}
+	latency = MIN(MIN(req_latency, acc_latency), max_events / factor - 1U);
 
 	cont = MIN(MAX(acc_cont, req_cont), (uint16_t)(factor - 1U));
 	timeout = MIN(req_timeout, acc_timeout);
