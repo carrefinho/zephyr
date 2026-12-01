@@ -272,6 +272,13 @@ static void subrate_apply(struct ll_conn *conn, struct proc_ctx *ctx)
 	conn->subrate.base_event = base_event;
 	conn->subrate.continuation_number = ctx->data.subrate.continuation_number;
 	conn->subrate.peripheral_latency = ctx->data.subrate.latency;
+
+#if defined(CONFIG_BT_PERIPHERAL)
+	/* Factor one uses the ordinary peripheral-latency scheduler. */
+	if (factor == 1U && conn->lll.role == BT_HCI_ROLE_PERIPHERAL) {
+		conn->lll.latency = conn->subrate.peripheral_latency;
+	}
+#endif
 	conn->subrate.cont_num_left = 0U;
 	conn->supervision_timeout = ctx->data.subrate.timeout;
 }
