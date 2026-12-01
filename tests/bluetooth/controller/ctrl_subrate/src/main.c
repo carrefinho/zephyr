@@ -410,7 +410,7 @@ ZTEST(subrate_central_loc, test_peer_cpr_is_rejected_during_subrate_update)
 
 	event_prepare(&conn);
 	lt_rx(LL_SUBRATE_IND, &conn, &subrate_tx, &exp_ind);
-	lt_tx(LL_CONN_PARAM_REQ, &conn, &req);
+	lt_tx(LL_CONNECTION_PARAM_REQ, &conn, &req);
 	event_done(&conn);
 	lt_rx(LL_REJECT_EXT_IND, &conn, &reject_tx, &expected);
 	ull_cp_release_tx(&conn, reject_tx);
