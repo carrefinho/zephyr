@@ -86,6 +86,7 @@ void ull_conn_past_sender_offset_request(struct ll_conn *conn);
 
 uint16_t ull_conn_event_counter_at_prepare(const struct ll_conn *conn);
 uint16_t ull_conn_event_counter(struct ll_conn *conn);
+uint16_t ull_conn_instant_delta(const struct ll_conn *conn, uint16_t events);
 
 void ull_conn_update_parameters(struct ll_conn *conn, uint8_t is_cu_proc,
 				uint8_t win_size, uint32_t win_offset_us,

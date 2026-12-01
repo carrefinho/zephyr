@@ -82,6 +82,13 @@ BT_GATT_SERVICE_DEFINE(cwrite_svc,
 			       BT_GATT_CHRC_WRITE_WITHOUT_RESP, BT_GATT_PERM_WRITE,
 			       NULL, cwrite_cb, NULL));
 
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+extern volatile uint32_t ll_test_conn_event_count[];
+static bool latency_instants_mode;
+static volatile uint16_t observed_factor;
+static volatile bool observed_latency_update;
+#endif
+
 static void subrate_changed(struct bt_conn *conn,
 			    const struct bt_conn_le_subrate_changed *params)
 {
@@ -99,6 +106,13 @@ static void subrate_changed(struct bt_conn *conn,
 		     params->status);
 		return;
 	}
+
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+	if (latency_instants_mode) {
+		observed_factor = params->factor;
+		return;
+	}
+#endif
 
 	/* Negotiation succeeded; the Central validates the resulting skipping. */
 	if (!collision_mode && params->factor >= 2U) {
@@ -129,10 +143,24 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	connected_flag = false;
 }
 
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+static void le_param_updated(struct bt_conn *conn, uint16_t interval,
+			     uint16_t latency, uint16_t timeout)
+{
+	if (latency_instants_mode && observed_factor == 8U &&
+	    interval == CONN_INTERVAL_UNITS && latency == 0U) {
+		observed_latency_update = true;
+	}
+}
+#endif
+
 static struct bt_conn_cb conn_callbacks = {
 	.connected = connected,
 	.disconnected = disconnected,
 	.subrate_changed = subrate_changed,
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+	.le_param_updated = le_param_updated,
+#endif
 };
 
 static int peripheral_setup(void)
@@ -209,6 +237,50 @@ static void test_peripheral_main(void)
 {
 	peripheral_run(SUBRATE_REQ_MIN, SUBRATE_REQ_MAX, 0U, 0U);
 }
+
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+static void test_peripheral_main_latency_instants(void)
+{
+	uint16_t handle;
+	uint32_t before, wakes;
+
+	latency_instants_mode = true;
+	if (peripheral_setup()) {
+		return;
+	}
+
+	while (observed_factor != 1U) {
+		k_sleep(K_MSEC(10));
+	}
+	if (!default_conn || bt_hci_get_conn_handle(default_conn, &handle)) {
+		FAIL("No peripheral connection after factor-one update\n");
+		return;
+	}
+	k_sleep(K_MSEC(250));
+	before = ll_test_conn_event_count[handle];
+	k_sleep(K_MSEC(1200));
+	wakes = ll_test_conn_event_count[handle] - before;
+	if (wakes < 35U || wakes > 42U) {
+		FAIL("Factor one, latency zero: expected about 40 wakes, got %u\n", wakes);
+		return;
+	}
+
+	while (!observed_latency_update) {
+		k_sleep(K_MSEC(10));
+	}
+	k_sleep(K_MSEC(250));
+	before = ll_test_conn_event_count[handle];
+	k_sleep(K_MSEC(1440));
+	wakes = ll_test_conn_event_count[handle] - before;
+	if (!connected_flag || observed_factor != 8U || wakes < 5U || wakes > 7U) {
+		FAIL("Factor eight, updated latency zero: expected about 6 wakes, got %u\n",
+		     wakes);
+		return;
+	}
+
+	PASS("Peripheral applied both new latency schedules\n");
+}
+#endif
 
 static void test_peripheral_main_transitions(void)
 {
@@ -388,6 +460,15 @@ static const struct bst_test_instance test_peripheral[] = {
 		.test_main_f = test_peripheral_main,
 	},
 	{
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+		.test_id = "peripheral_latency_instants",
+		.test_descr = "Peripheral: verify radio wake cadence after latency changes.",
+		.test_pre_init_f = test_peripheral_init,
+		.test_tick_f = test_peripheral_tick,
+		.test_main_f = test_peripheral_main_latency_instants,
+	},
+	{
+#endif
 		.test_id = "peripheral_transitions",
 		.test_descr = "Peripheral: negotiates factor M; Central re-negotiates "
 			      "to N and changes the interval.",

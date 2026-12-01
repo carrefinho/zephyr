@@ -362,8 +362,8 @@ static void pu_prepare_instant(struct ll_conn *conn, struct proc_ctx *ctx)
 	 * set to 0.
 	 */
 	if (ctx->data.pu.c_to_p_phy != 0 || ctx->data.pu.p_to_c_phy != 0) {
-		ctx->data.pu.instant = ull_conn_event_counter(conn) + conn->lll.latency +
-			PHY_UPDATE_INSTANT_DELTA;
+		ctx->data.pu.instant = ull_conn_event_counter(conn) +
+			ull_conn_instant_delta(conn, PHY_UPDATE_INSTANT_DELTA);
 	} else {
 		ctx->data.pu.instant = 0;
 	}

@@ -241,8 +241,8 @@ static void cu_prepare_update_ind(struct ll_conn *conn, struct proc_ctx *ctx)
 #endif /* !CONFIG_BT_CTLR_SCHED_ADVANCED */
 #endif /* CONFIG_BT_CTLR_CONN_PARAM_REQ */
 
-	ctx->data.cu.instant = ull_conn_event_counter(conn) + conn->lll.latency +
-			       CONN_UPDATE_INSTANT_DELTA;
+	ctx->data.cu.instant = ull_conn_event_counter(conn) +
+			       ull_conn_instant_delta(conn, CONN_UPDATE_INSTANT_DELTA);
 }
 
 static bool cu_should_notify_host(struct proc_ctx *ctx)

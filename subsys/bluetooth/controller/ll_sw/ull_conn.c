@@ -1299,7 +1299,7 @@ void ull_conn_done(struct node_rx_event_done *done)
 	 * event (also no trx). So this must be counted here, not in the trx_cnt
 	 * path, or the burst is invisible.
 	 */
-	if ((lll->role == BT_HCI_ROLE_CENTRAL) && (lll->handle < CONFIG_BT_MAX_CONN)) {
+	if (lll->handle < CONFIG_BT_MAX_CONN) {
 		ll_test_conn_event_count[lll->handle]++;
 	}
 #endif
@@ -1412,6 +1412,11 @@ void ull_conn_done(struct node_rx_event_done *done)
 			    !llcp_lr_peek(conn) && !llcp_rr_peek(conn)) {
 				lll->latency_event = conn_subrate_latency_event(
 					conn, done->extra.has_nonempty_pdu, have_tx);
+			} else if (conn->subrate.factor > 1U) {
+				/* An active procedure may need the next underlying event.
+				 * Do not reuse latency from before subrating.
+				 */
+				lll->latency_event = 0U;
 			} else
 #endif /* CONFIG_BT_CTLR_SUBRATING */
 			if (have_tx) {
@@ -2621,6 +2626,19 @@ uint16_t ull_conn_event_counter(struct ll_conn *conn)
 	return event_counter;
 }
 
+uint16_t ull_conn_instant_delta(const struct ll_conn *conn, uint16_t events)
+{
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+	if (conn->subrate.factor > 1U) {
+		/* Allow the peer this many listening opportunities even if it uses
+		 * all of its negotiated peripheral latency (Core, Vol 6 B, 5.5).
+		 */
+		return events * conn->subrate.factor * (conn->subrate.peripheral_latency + 1U);
+	}
+#endif
+	return conn->lll.latency + events;
+}
+
 static void ull_conn_update_ticker(struct ll_conn *conn,
 				   uint32_t ticks_win_offset,
 				   uint32_t ticks_slot_overhead,
@@ -2880,9 +2898,10 @@ void ull_conn_update_parameters(struct ll_conn *conn, uint8_t is_cu_proc, uint8_
 		conn->subrate.factor = 1U;
 		conn->subrate.base_event = 0U;
 		conn->subrate.continuation_number = 0U;
-		conn->subrate.peripheral_latency = 0U;
 		conn->subrate.cont_num_left = 0U;
 	}
+	/* Same-interval updates express latency in subrated events. */
+	conn->subrate.peripheral_latency = latency;
 #endif /* CONFIG_BT_CTLR_SUBRATING */
 
 	lll->interval = interval;

@@ -118,8 +118,8 @@ static void lp_chmu_send_channel_map_update_ind(struct ll_conn *conn, struct pro
 	} else {
 		llcp_rr_set_incompat(conn, INCOMPAT_RESOLVABLE);
 
-		ctx->data.chmu.instant = ull_conn_event_counter(conn) + conn->lll.latency +
-					 CHMU_INSTANT_DELTA;
+		ctx->data.chmu.instant = ull_conn_event_counter(conn) +
+					 ull_conn_instant_delta(conn, CHMU_INSTANT_DELTA);
 
 		lp_chmu_tx(conn, ctx);
 

@@ -60,6 +60,8 @@ static struct bt_gatt_read_params read_params;
 
 static volatile uint16_t subrate_factor;
 static volatile uint16_t conn_interval;
+static volatile uint16_t conn_latency;
+static uint16_t initial_latency;
 static volatile int read_err;
 static volatile bool collision_mode;
 static volatile bool phy_updated;
@@ -152,6 +154,7 @@ static void le_param_updated(struct bt_conn *conn, uint16_t interval,
 	printk("Central conn params updated: interval %u latency %u timeout %u\n",
 	       interval, latency, timeout);
 	conn_interval = interval;
+	conn_latency = latency;
 }
 
 static void le_phy_updated(struct bt_conn *conn, struct bt_conn_le_phy_info *info)
@@ -225,7 +228,7 @@ static void device_found(const bt_addr_le_t *addr, int8_t rssi, uint8_t type,
 
 	/* Fixed interval so the skip cadence is deterministic. */
 	param = BT_LE_CONN_PARAM(CONN_INTERVAL_UNITS, CONN_INTERVAL_UNITS,
-				 0, CONN_TIMEOUT_UNITS);
+				 initial_latency, CONN_TIMEOUT_UNITS);
 	err = bt_conn_le_create(addr, BT_CONN_LE_CREATE_CONN, param, &default_conn);
 	if (err) {
 		FAIL("Create connection failed (err %d)\n", err);
@@ -903,6 +906,96 @@ static void test_central_main_phy(void)
 	PASS("Central PHY-update-while-subrated validated\n");
 	bs_trace_silent_exit(0);
 }
+
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+static void test_central_main_latency_instants(void)
+{
+	struct bt_conn_le_subrate_param subrate = {
+		.subrate_min = 3U,
+		.subrate_max = 3U,
+		.max_latency = 1U,
+		.continuation_number = 1U,
+		.supervision_timeout = CONN_TIMEOUT_UNITS,
+	};
+	struct bt_le_conn_param params = {
+		.interval_min = CONN_INTERVAL_UNITS,
+		.interval_max = CONN_INTERVAL_UNITS,
+		.latency = 0U,
+		.timeout = CONN_TIMEOUT_UNITS,
+	};
+	struct bt_conn_info info;
+	const struct bt_conn_le_phy_param *phy;
+	int err;
+
+	initial_latency = 22U;
+	if (central_start()) {
+		return;
+	}
+	SUBRATE_WAIT(central_connected && default_conn);
+	k_sleep(K_SECONDS(1));
+
+	err = bt_conn_le_subrate_request(default_conn, &subrate);
+	if (err) {
+		FAIL("Initial factor-3 request failed: %d\n", err);
+		return;
+	}
+	SUBRATE_WAIT(subrate_factor == 3U);
+
+	subrate.subrate_min = 1U;
+	subrate.subrate_max = 1U;
+	subrate.max_latency = 0U;
+	subrate.continuation_number = 0U;
+	err = bt_conn_le_subrate_request(default_conn, &subrate);
+	if (err) {
+		FAIL("Disable subrating failed: %d\n", err);
+		return;
+	}
+	SUBRATE_WAIT(subrate_factor == 1U);
+	k_sleep(K_SECONDS(2));
+
+	subrate.subrate_min = 8U;
+	subrate.subrate_max = 8U;
+	subrate.max_latency = 2U;
+	err = bt_conn_le_subrate_request(default_conn, &subrate);
+	if (err) {
+		FAIL("Factor-8 request failed: %d\n", err);
+		return;
+	}
+	SUBRATE_WAIT(subrate_factor == 8U);
+	k_sleep(K_SECONDS(2));
+
+	err = bt_conn_get_info(default_conn, &info);
+	if (err) {
+		FAIL("Could not read current PHY: %d\n", err);
+		return;
+	}
+	phy = info.le.phy->tx_phy == BT_GAP_LE_PHY_2M ?
+		BT_CONN_LE_PHY_PARAM_1M : BT_CONN_LE_PHY_PARAM_2M;
+	phy_updated = false;
+	err = bt_conn_le_phy_update(default_conn, phy);
+	if (err) {
+		FAIL("Subrated PHY update failed: %d\n", err);
+		return;
+	}
+	SUBRATE_WAIT(phy_updated);
+
+	conn_latency = UINT16_MAX;
+	err = bt_conn_le_param_update(default_conn, &params);
+	if (err) {
+		FAIL("Same-interval latency update failed: %d\n", err);
+		return;
+	}
+	SUBRATE_WAIT(conn_interval == CONN_INTERVAL_UNITS && conn_latency == 0U);
+	k_sleep(K_SECONDS(2));
+	if (!central_connected || subrate_factor != 8U || probe_read_latency() < 0) {
+		FAIL("Link or subrating lost after same-interval update\n");
+		return;
+	}
+
+	PASS("Factor-one, subrated PHY instant and same-interval latency validated\n");
+	bs_trace_silent_exit(0);
+}
+#endif
 
 static void test_central_main_disable(void)
 {
@@ -1731,6 +1824,14 @@ static const struct bst_test_instance test_central[] = {
 		.test_main_f = test_central_main_latency,
 	},
 #if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+	{
+		.test_id = "central_latency_instants",
+		.test_descr = "Central: disable subrating, change PHY while subrated, "
+			      "then change latency without changing the interval.",
+		.test_pre_init_f = test_central_init,
+		.test_tick_f = test_central_tick,
+		.test_main_f = test_central_main_latency_instants,
+	},
 	{
 		.test_id = "central_lat_count",
 		.test_descr = "Central: under peripheral max_latency stacking the "
