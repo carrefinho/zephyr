@@ -130,6 +130,8 @@ jobs:
               replace("\t\t" + calc + "\n", "")
               replace("ctx->data.subrate.timeout = timeout;\n\n\treturn true;",
                       "ctx->data.subrate.timeout = timeout;\n\t" + calc + "\n\n\treturn true;")
+          elif mutation == "peer-notification":
+              replace("if (!changed) {", "if (!changed && false) {")
           elif mutation == "supervision":
               replace("max_events = MIN(SUBRATE_FACTOR_LATENCY_PRODUCT_MAX,\n"
                       "\t\t\t ((uint32_t)req_timeout * 4U - 1U) / conn->lll.interval);",
@@ -156,6 +158,7 @@ jobs:
           check_regression epoch test test_subrate_base_at_counter_wrap 'subrate_base_event\).*65528U'
           check_regression deferred test test_subrate_base_uses_deferred_queue_event 'subrate_base_event\).*12U'
           check_regression supervision test test_subrate_selection_respects_supervision_timeout 'SubrateFactor mismatch'
+          check_regression peer-notification test test_subrate_peer_phase_only_update_is_silent 'Ntf Q not empty'
 
       - name: Upload twister output
         if: always()

@@ -290,6 +290,9 @@ uint8_t ll_create_connection(uint16_t scan_interval, uint16_t scan_window,
 
 	/* Re-initialize the control procedure data structures */
 	ull_llcp_init(conn);
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+	conn->subrate.peripheral_latency = conn_lll->latency;
+#endif
 
 	/* Setup the PRT reload */
 	ull_cp_prt_reload_set(conn, conn_interval_us);

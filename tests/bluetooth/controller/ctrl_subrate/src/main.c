@@ -398,6 +398,30 @@ ZTEST(subrate_central_rem, test_subrate_base_uses_deferred_queue_event)
 	release_ntf(ntf);
 }
 
+ZTEST(subrate_periph_rem, test_subrate_peer_phase_only_update_is_silent)
+{
+	struct pdu_data_llctrl_subrate_ind ind = in_ind;
+	struct node_rx_pdu *ntf;
+
+	test_set_role(&conn, BT_HCI_ROLE_PERIPHERAL);
+	ull_cp_state_set(&conn, ULL_CP_CONNECTED);
+
+	event_prepare(&conn);
+	lt_tx(LL_SUBRATE_IND, &conn, &ind);
+	event_done(&conn);
+	ut_rx_node(NODE_SUBRATE_CHANGE, &ntf, &exp_ntf);
+	release_ntf(ntf);
+
+	ind.subrate_base_event++;
+	event_prepare(&conn);
+	lt_tx(LL_SUBRATE_IND, &conn, &ind);
+	event_done(&conn);
+
+	zassert_equal(conn.subrate.base_event, ind.subrate_base_event);
+	ut_rx_q_is_empty();
+	zassert_equal(llcp_ctx_buffers_free(), test_ctx_buffers_cnt());
+}
+
 ZTEST(subrate_periph_rem, test_subrate_base_received_after_counter_wrap)
 {
 	struct pdu_data_llctrl_subrate_ind ind = in_ind;

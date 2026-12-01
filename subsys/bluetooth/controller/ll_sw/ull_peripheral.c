@@ -169,6 +169,9 @@ void ull_periph_setup(struct node_rx_pdu *rx, struct node_rx_ftr *ftr,
 	((struct lll_adv *)ftr->param)->conn = NULL;
 
 	lll->latency = sys_le16_to_cpu(pdu_adv->connect_ind.latency);
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+	conn->subrate.peripheral_latency = lll->latency;
+#endif
 
 	win_offset = sys_le16_to_cpu(pdu_adv->connect_ind.win_offset);
 	conn_interval_us = lll->interval * CONN_INT_UNIT_US;

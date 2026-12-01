@@ -654,6 +654,26 @@ static void rp_subrate_ntf_complete(struct ll_conn *conn, struct proc_ctx *ctx)
 	rp_subrate_complete(conn, ctx);
 }
 
+static void rp_subrate_apply(struct ll_conn *conn, struct proc_ctx *ctx)
+{
+	/* The HCI event excludes the base event, which may change independently. */
+	bool changed = conn->subrate.factor != ctx->data.subrate.subrate_factor ||
+		       conn->subrate.peripheral_latency != ctx->data.subrate.latency ||
+		       conn->subrate.continuation_number != ctx->data.subrate.continuation_number ||
+		       conn->supervision_timeout != ctx->data.subrate.timeout;
+
+	subrate_apply(conn, ctx);
+	ctx->data.subrate.error = BT_HCI_ERR_SUCCESS;
+	if (!changed) {
+		rp_subrate_complete(conn, ctx);
+	} else if (llcp_ntf_alloc_is_available()) {
+		ctx->node_ref.rx = llcp_ntf_alloc();
+		rp_subrate_ntf_complete(conn, ctx);
+	} else {
+		ctx->state = RP_SUBRATE_STATE_WAIT_NTF_AVAIL;
+	}
+}
+
 #if defined(CONFIG_BT_CENTRAL)
 static void rp_subrate_send_reject_ext_ind(struct ll_conn *conn, struct proc_ctx *ctx)
 {
@@ -732,14 +752,7 @@ static void rp_subrate_st_wait_tx_ack_subrate_ind(struct ll_conn *conn, struct p
 {
 	switch (evt) {
 	case RP_SUBRATE_EVT_ACK:
-		subrate_apply(conn, ctx);
-		ctx->data.subrate.error = BT_HCI_ERR_SUCCESS;
-		if (llcp_ntf_alloc_is_available()) {
-			ctx->node_ref.rx = llcp_ntf_alloc();
-			rp_subrate_ntf_complete(conn, ctx);
-		} else {
-			ctx->state = RP_SUBRATE_STATE_WAIT_NTF_AVAIL;
-		}
+		rp_subrate_apply(conn, ctx);
 		break;
 	default:
 		break;
@@ -755,14 +768,7 @@ static void rp_subrate_st_wait_rx_subrate_ind(struct ll_conn *conn, struct proc_
 	case RP_SUBRATE_EVT_SUBRATE_IND:
 		/* Peripheral shall accept and apply immediately on receipt (5.1.19) */
 		llcp_pdu_decode_subrate_ind(ctx, (struct pdu_data *)param);
-		subrate_apply(conn, ctx);
-		ctx->data.subrate.error = BT_HCI_ERR_SUCCESS;
-		if (llcp_ntf_alloc_is_available()) {
-			ctx->node_ref.rx = llcp_ntf_alloc();
-			rp_subrate_ntf_complete(conn, ctx);
-		} else {
-			ctx->state = RP_SUBRATE_STATE_WAIT_NTF_AVAIL;
-		}
+		rp_subrate_apply(conn, ctx);
 		break;
 	default:
 		break;
