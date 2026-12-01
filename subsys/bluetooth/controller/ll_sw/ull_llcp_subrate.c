@@ -502,6 +502,7 @@ static void lp_subrate_st_wait_tx_ack_subrate_ind(struct ll_conn *conn, struct p
 		break;
 	}
 }
+#endif /* CONFIG_BT_CENTRAL */
 
 static void lp_subrate_st_wait_ntf_avail(struct ll_conn *conn, struct proc_ctx *ctx,
 					 uint8_t evt, void *param)
@@ -517,7 +518,6 @@ static void lp_subrate_st_wait_ntf_avail(struct ll_conn *conn, struct proc_ctx *
 		break;
 	}
 }
-#endif /* CONFIG_BT_CENTRAL */
 
 static void lp_subrate_execute_fsm(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t evt,
 				   void *param)
@@ -541,10 +541,10 @@ static void lp_subrate_execute_fsm(struct ll_conn *conn, struct proc_ctx *ctx, u
 	case LP_SUBRATE_STATE_WAIT_TX_ACK_SUBRATE_IND:
 		lp_subrate_st_wait_tx_ack_subrate_ind(conn, ctx, evt, param);
 		break;
+#endif /* CONFIG_BT_CENTRAL */
 	case LP_SUBRATE_STATE_WAIT_NTF_AVAIL:
 		lp_subrate_st_wait_ntf_avail(conn, ctx, evt, param);
 		break;
-#endif /* CONFIG_BT_CENTRAL */
 	default:
 		LL_ASSERT(0);
 		break;

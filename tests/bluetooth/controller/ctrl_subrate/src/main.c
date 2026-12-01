@@ -36,6 +36,7 @@
 #include "isoal.h"
 #include "ull_iso_types.h"
 #include "ull_conn_iso_types.h"
+#include "ull_internal.h"
 #include "ull_conn_types.h"
 #include "ull_llcp.h"
 #include "ull_conn_internal.h"
@@ -251,6 +252,47 @@ ZTEST(subrate_periph_loc, test_subrate_periph_initiated)
 	release_ntf(ntf);
 	zassert_equal(llcp_ctx_buffers_free(), test_ctx_buffers_cnt(), "Free CTX buffers %d",
 		      llcp_ctx_buffers_free());
+}
+
+ZTEST(subrate_periph_loc, test_subrate_notification_waits_for_buffer)
+{
+	struct node_rx_pdu *reserved = NULL;
+	struct node_rx_pdu *ntf;
+	struct node_tx *tx;
+
+	test_set_role(&conn, BT_HCI_ROLE_PERIPHERAL);
+	ull_cp_state_set(&conn, ULL_CP_CONNECTED);
+	zassert_equal(ull_cp_subrate_req(&conn, SUBRATE_MIN, SUBRATE_MAX, MAX_LATENCY,
+				       CONT_NUMBER, SUBRATE_TO), BT_HCI_ERR_SUCCESS);
+
+	event_prepare(&conn);
+	lt_rx(LL_SUBRATE_REQ, &conn, &tx, &exp_req);
+	event_done(&conn);
+	ull_cp_release_tx(&conn, tx);
+
+	while (ll_pdu_rx_alloc_peek(1)) {
+		reserved = ll_pdu_rx_alloc();
+		reserved->hdr.type = NODE_RX_TYPE_DC_PDU;
+	}
+	zassert_not_null(reserved);
+
+	event_prepare(&conn);
+	lt_tx(LL_SUBRATE_IND, &conn, &in_ind);
+	event_done(&conn);
+	zassert_equal(conn.subrate.factor, SUBRATE_MAX);
+	ut_rx_q_is_empty();
+
+	event_prepare(&conn);
+	event_done(&conn);
+	ut_rx_q_is_empty();
+
+	release_ntf(reserved);
+	event_prepare(&conn);
+	event_done(&conn);
+	ut_rx_node(NODE_SUBRATE_CHANGE, &ntf, &exp_ntf);
+	ut_rx_q_is_empty();
+	release_ntf(ntf);
+	zassert_equal(llcp_ctx_buffers_free(), test_ctx_buffers_cnt());
 }
 
 /*
@@ -491,7 +533,13 @@ ZTEST(subrate_periph_loc, test_subrate_periph_unknown)
 		      llcp_ctx_buffers_free());
 }
 
-ZTEST_SUITE(subrate_central_loc, NULL, NULL, subrate_setup, NULL, NULL);
+static bool central_enabled(const void *global_state)
+{
+	ARG_UNUSED(global_state);
+	return IS_ENABLED(CONFIG_BT_CENTRAL);
+}
+
+ZTEST_SUITE(subrate_central_loc, central_enabled, NULL, subrate_setup, NULL, NULL);
 ZTEST_SUITE(subrate_periph_loc, NULL, NULL, subrate_setup, NULL, NULL);
-ZTEST_SUITE(subrate_central_rem, NULL, NULL, subrate_setup, NULL, NULL);
+ZTEST_SUITE(subrate_central_rem, central_enabled, NULL, subrate_setup, NULL, NULL);
 ZTEST_SUITE(subrate_periph_rem, NULL, NULL, subrate_setup, NULL, NULL);
