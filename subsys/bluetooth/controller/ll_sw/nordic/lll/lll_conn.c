@@ -119,18 +119,33 @@ static uint8_t trx_busy_iteration;
 /* Set when a non-empty (Length>0) PDU is tx/rx'd in the event; reported to ULL
  * via node_rx_event_done to drive subrating continuation events (Vol 6, B, 4.5.1).
  */
-static uint8_t has_nonempty_pdu;
-#define SUBRATE_NONEMPTY_PDU_INIT() { has_nonempty_pdu = 0U; }
-#define SUBRATE_NONEMPTY_PDU_SET(_len) \
-		do { \
-			if (_len) { \
-				has_nonempty_pdu = 1U; \
-			} \
-		} while (false)
-#else /* !CONFIG_BT_CTLR_SUBRATING */
-#define SUBRATE_NONEMPTY_PDU_INIT()
-#define SUBRATE_NONEMPTY_PDU_SET(_len)
-#endif /* !CONFIG_BT_CTLR_SUBRATING */
+static bool has_nonempty_pdu;
+static bool tx_nonempty;
+#if defined(TEST_SUBRATE_TRANSITION)
+static bool test_tx_skipped;
+
+__weak bool ll_test_subrate_skip_tx(void)
+{
+	return false;
+}
+
+__weak void ll_test_subrate_event_activity(bool skipped_tx, bool nonempty)
+{
+	ARG_UNUSED(skipped_tx);
+	ARG_UNUSED(nonempty);
+}
+
+void lll_conn_test_skip_tx(struct lll_conn *lll, struct pdu_data **pdu)
+{
+	if ((*pdu)->len && ll_test_subrate_skip_tx()) {
+		test_tx_skipped = true;
+		lll->empty = 1U;
+		lll_conn_pdu_tx_prep(lll, pdu);
+		(*pdu)->md = 0U;
+	}
+}
+#endif
+#endif /* CONFIG_BT_CTLR_SUBRATING */
 
 #if defined(CONFIG_BT_CTLR_LE_ENC)
 static uint8_t mic_state;
@@ -217,7 +232,13 @@ void lll_conn_prepare_reset(void)
 	is_aborted = 0U;
 	trx_busy_iteration = 0U;
 
-	SUBRATE_NONEMPTY_PDU_INIT();
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+	has_nonempty_pdu = false;
+	tx_nonempty = false;
+#if defined(TEST_SUBRATE_TRANSITION)
+	test_tx_skipped = false;
+#endif
+#endif
 
 #if defined(SUBRATE_TRANSITION)
 	subrate_ind_sent = false;
@@ -472,7 +493,9 @@ void lll_conn_isr_rx(void *param)
 		crc_valid = 1U;
 
 		/* Non-empty Rx keeps the subrating continuation window open */
-		SUBRATE_NONEMPTY_PDU_SET(pdu_data_rx->len);
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+		has_nonempty_pdu |= pdu_data_rx->len != 0U;
+#endif
 	} else {
 		/* Start CRC error countdown, if not already started */
 		if (crc_expire == 0U) {
@@ -537,6 +560,9 @@ void lll_conn_isr_rx(void *param)
 	 * the connection interval.
 	 */
 	is_done = is_done || (trx_busy_iteration != 0U);
+#if defined(TEST_SUBRATE_TRANSITION)
+	is_done |= test_tx_skipped;
+#endif
 
 	if (is_done) {
 		radio_isr_set(isr_done, param);
@@ -737,6 +763,12 @@ void lll_conn_isr_tx(void *param)
 		lll_prof_latency_capture();
 	}
 
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+	const bool tx_completed = tx_nonempty && radio_has_packet_end();
+
+	has_nonempty_pdu |= tx_completed;
+	tx_nonempty = false;
+#endif
 	/* Clear radio tx status and events */
 	lll_isr_tx_status_reset();
 
@@ -747,7 +779,7 @@ void lll_conn_isr_tx(void *param)
 #if defined(SUBRATE_TRANSITION)
 	const struct pdu_data_llctrl_subrate_ind *ind = subrate_ind_get(lll);
 
-	if (ind) {
+	if (ind && tx_completed) {
 		subrate_ind_sent = true;
 #if defined(TEST_SUBRATE_TRANSITION)
 		ll_test_subrate_ind_tx(lll->event_counter - 1U,
@@ -1009,6 +1041,10 @@ void lll_conn_tx_pkt_set(struct lll_conn *lll, struct pdu_data *pdu_data_tx)
 	flags = 0U;
 #endif /* !CONFIG_BT_CTLR_PHY */
 
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+	tx_nonempty = pdu_data_tx->len != 0U;
+#endif
+
 	radio_phy_set(phy, flags);
 
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_TX)
@@ -1104,12 +1140,6 @@ void lll_conn_pdu_tx_prep(struct lll_conn *lll, struct pdu_data **pdu_data_tx)
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH_CLEAR */
 	}
 
-	/* A non-empty Tx keeps the subrating continuation window open. Done here
-	 * (the shared Tx-prep) so the Central's first PDU prepared in
-	 * lll_central_prepare is counted too, not only the Tx prepared in isr_rx.
-	 */
-	SUBRATE_NONEMPTY_PDU_SET(p->len);
-
 	*pdu_data_tx = p;
 }
 
@@ -1134,6 +1164,13 @@ static void isr_done(void *param)
 {
 	struct event_done_extra *e;
 
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+	/* A final Peripheral TX can go directly to event done. */
+	has_nonempty_pdu |= tx_nonempty && radio_has_packet_end();
+#if defined(TEST_SUBRATE_TRANSITION)
+	ll_test_subrate_event_activity(test_tx_skipped, has_nonempty_pdu);
+#endif
+#endif
 	lll_isr_status_reset();
 
 	e = ull_event_done_extra_get();

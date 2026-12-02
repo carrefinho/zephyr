@@ -365,6 +365,28 @@ jobs:
           sed -i '/^uint8_t ll_subrate_defaults_set(/,/^}/ s/return BT_HCI_ERR_INVALID_PARAM;/return BT_HCI_ERR_SUCCESS;/' "$llcp"
           check_hci_regression hci-validation 'Invalid HCI subrate defaults returned 0, expected -EINVAL'
 
+      - name: Verify continuation detects counting an unsent packet
+        shell: bash
+        run: |
+          export ZEPHYR_BASE="${PWD}"
+          export EXECUTE_TIMEOUT=120
+          controller=subsys/bluetooth/controller/ll_sw/nordic/lll/lll_conn.c
+          trap 'git restore -- "$controller"' EXIT
+          test "$(grep -Fc '*pdu_data_tx = p;' "$controller")" = 1
+          sed -i '/\*pdu_data_tx = p;/i\    has_nonempty_pdu |= p->len != 0U;' "$controller"
+          source tests/bsim/compile.source
+          INCR_BUILD=1 app=tests/bsim/bluetooth/ll/conn_subrate compile
+          wait_for_background_jobs
+          scenario=tests/bsim/bluetooth/ll/conn_subrate/tests_scripts/conn_subrate_extra.sh
+          export GCOV_PREFIX="$RUNNER_TEMP/prepared-tx-activity-gcov"
+          if "$scenario" continuation_skipped_tx > prepared-tx-activity.log 2>&1; then
+            cat prepared-tx-activity.log
+            echo "Counting unsent packets unexpectedly passed"
+            exit 1
+          fi
+          cat prepared-tx-activity.log
+          grep -F 'Prepared but unsent packet counted as continuation activity' prepared-tx-activity.log
+
       - name: Verify the nRF52 test detects the legacy PHY instant budget
         shell: bash
         run: |

@@ -220,6 +220,10 @@ void lll_conn_isr_tx(void *param);
 void lll_conn_rx_pkt_set(struct lll_conn *lll);
 void lll_conn_tx_pkt_set(struct lll_conn *lll, struct pdu_data *pdu_data_tx);
 void lll_conn_pdu_tx_prep(struct lll_conn *lll, struct pdu_data **pdu_data_tx);
+#if defined(CONFIG_BT_CTLR_SUBRATING) && defined(CONFIG_BT_CENTRAL) && \
+	defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+void lll_conn_test_skip_tx(struct lll_conn *lll, struct pdu_data **pdu);
+#endif
 uint8_t lll_conn_force_md_cnt_set(uint8_t force_md_cnt);
 
 extern struct lll_conn *ull_conn_lll_get(uint16_t handle);

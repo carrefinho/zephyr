@@ -151,6 +151,9 @@ static int prepare_cb(struct lll_prepare_param *p)
 
 	/* Prepare the Tx PDU */
 	lll_conn_pdu_tx_prep(lll, &pdu_data_tx);
+#if defined(CONFIG_BT_CTLR_SUBRATING) && defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+	lll_conn_test_skip_tx(lll, &pdu_data_tx);
+#endif
 	pdu_data_tx->sn = lll->sn;
 	pdu_data_tx->nesn = lll->nesn;
 

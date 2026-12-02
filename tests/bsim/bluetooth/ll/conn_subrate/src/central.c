@@ -527,6 +527,53 @@ static void test_central_main_transitions(void)
 	bs_trace_silent_exit(0);
 }
 
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+static volatile bool skip_next_tx;
+static volatile bool skipped_tx_reported;
+static volatile bool skipped_tx_counted;
+
+bool ll_test_subrate_skip_tx(void)
+{
+	bool skip = skip_next_tx;
+
+	skip_next_tx = false;
+	return skip;
+}
+
+void ll_test_subrate_event_activity(bool skipped_tx, bool nonempty)
+{
+	if (skipped_tx) {
+		skipped_tx_counted = nonempty;
+		skipped_tx_reported = true;
+	}
+}
+
+static void test_central_main_continuation_skipped_tx(void)
+{
+	if (central_start()) {
+		return;
+	}
+	SUBRATE_WAIT(default_conn && subrate_factor == SUBRATE_CONT_FACTOR);
+	k_sleep(K_MSEC(CONT_IDLE_MS));
+
+	skip_next_tx = true;
+	if (probe_read_latency() < 0) {
+		return;
+	}
+	if (!skipped_tx_reported) {
+		FAIL("The test did not withhold a prepared nonempty packet\n");
+		return;
+	}
+	if (skipped_tx_counted) {
+		FAIL("Prepared but unsent packet counted as continuation activity\n");
+		return;
+	}
+
+	PASS("Withheld TX left no continuation activity and the read retried successfully\n");
+	bs_trace_silent_exit(0);
+}
+#endif
+
 static void test_central_main_continuation(void)
 {
 	uint32_t interval_ms;
@@ -2067,6 +2114,13 @@ static const struct bst_test_instance test_central[] = {
 		.test_pre_init_f = test_central_init,
 		.test_tick_f = test_central_tick,
 		.test_main_f = test_central_main_transition_remote_lost_ack,
+	},
+	{
+		.test_id = "central_continuation_skipped_tx",
+		.test_descr = "Central: unsent data must not count as continuation.",
+		.test_pre_init_f = test_central_init,
+		.test_tick_f = test_central_tick,
+		.test_main_f = test_central_main_continuation_skipped_tx,
 	},
 	{
 		.test_id = "central_latency_instants",

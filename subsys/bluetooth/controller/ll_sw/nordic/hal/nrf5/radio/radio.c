@@ -615,6 +615,11 @@ uint32_t radio_is_done(void)
 }
 #endif /* !CONFIG_BT_CTLR_SW_SWITCH_SINGLE_TIMER */
 
+uint32_t radio_has_packet_end(void)
+{
+	return NRF_RADIO->HAL_RADIO_TRX_EVENTS_END != 0;
+}
+
 uint32_t radio_is_tx_done(void)
 {
 	if (IS_ENABLED(CONFIG_BT_CTLR_SW_SWITCH_SINGLE_TIMER)) {
