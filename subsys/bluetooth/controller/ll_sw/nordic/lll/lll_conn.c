@@ -33,6 +33,11 @@
 #include "lll_df_types.h"
 #include "lll_df.h"
 #include "lll_conn.h"
+#if defined(CONFIG_TEST_PR130179)
+#if defined(CONFIG_BT_OBSERVER)
+#include "lll_scan.h"
+#endif /* CONFIG_BT_OBSERVER */
+#endif /* CONFIG_TEST_PR130179 */
 
 #include "lll_internal.h"
 #include "lll_df_internal.h"
@@ -182,6 +187,28 @@ int lll_conn_central_is_abort_cb(void *next, void *curr,
 #endif /* CONFIG_BT_CENTRAL */
 
 #if defined(CONFIG_BT_PERIPHERAL)
+#if defined(CONFIG_TEST_PR130179)
+bool lll_conn_next_can_yield(void *next)
+{
+	if (!next) {
+		return false;
+	}
+
+#if defined(CONFIG_BT_OBSERVER)
+	if (ull_scan_lll_is_valid_get(next)) {
+		return true;
+	}
+#if defined(CONFIG_BT_CTLR_ADV_EXT)
+	if (ull_scan_aux_lll_is_valid_get(next)) {
+		return true;
+	}
+#endif /* CONFIG_BT_CTLR_ADV_EXT */
+#endif /* CONFIG_BT_OBSERVER */
+
+	return ull_conn_lll_can_yield(next);
+}
+#endif /* CONFIG_TEST_PR130179 */
+
 int lll_conn_peripheral_is_abort_cb(void *next, void *curr,
 				    lll_prepare_cb_t *resume_cb)
 {
@@ -191,6 +218,16 @@ int lll_conn_peripheral_is_abort_cb(void *next, void *curr,
 	if (lll->forced) {
 		return 0;
 	}
+
+#if defined(CONFIG_TEST_PR130179)
+	/* v4.1 placement of zephyr#130179's check, which upstream sits inside
+	 * an `if (next != curr)` block that v4.1 doesn't have.
+	 */
+	if ((next != curr) && (lll->periph.window_size_event_us != 0U) &&
+	    (tx_cnt < 1U) && lll_conn_next_can_yield(next)) {
+		return 0;
+	}
+#endif /* CONFIG_TEST_PR130179 */
 
 	/* Do not be aborted by same event if a single peripheral trx has not
 	 * been exchanged.

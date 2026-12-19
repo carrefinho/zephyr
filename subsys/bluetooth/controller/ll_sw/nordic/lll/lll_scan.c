@@ -228,6 +228,17 @@ bool lll_scan_ext_tgta_check(const struct lll_scan *lll, bool pri, bool is_init,
 #endif /* CONFIG_BT_CTLR_ADV_EXT */
 
 #if defined(CONFIG_BT_CENTRAL)
+#if defined(LLL_TEST_CONN_IND_HOOKS)
+/* Test-only CONNECT_IND override, so a bsim initiator can send the large
+ * transmit windows some host controllers use (ll_sw itself always sends
+ * win_size 1 or 2). win_size == 0 leaves the stock CONNECT_IND alone.
+ * anchor_us places the initiator's first packet that far into the window.
+ */
+volatile uint8_t lll_test_conn_win_size;
+volatile uint16_t lll_test_conn_win_offset; /* 1.25 ms units */
+volatile uint32_t lll_test_conn_anchor_us;
+#endif /* LLL_TEST_CONN_IND_HOOKS */
+
 void lll_scan_prepare_connect_req(struct lll_scan *lll, struct pdu_adv *pdu_tx,
 				  uint8_t phy, uint8_t phy_flags_rx,
 				  uint8_t adv_tx_addr, uint8_t *adv_addr,
@@ -302,6 +313,16 @@ void lll_scan_prepare_connect_req(struct lll_scan *lll, struct pdu_adv *pdu_tx,
 					CONN_INT_UNIT_US);
 		pdu_tx->connect_ind.win_size++;
 	}
+
+#if defined(LLL_TEST_CONN_IND_HOOKS)
+	if (lll_test_conn_win_size) {
+		pdu_tx->connect_ind.win_size = lll_test_conn_win_size;
+		pdu_tx->connect_ind.win_offset = sys_cpu_to_le16(lll_test_conn_win_offset);
+		*conn_space_us = conn_offset_us +
+				 ((uint32_t)lll_test_conn_win_offset * CONN_INT_UNIT_US) +
+				 lll_test_conn_anchor_us;
+	}
+#endif /* LLL_TEST_CONN_IND_HOOKS */
 
 	pdu_tx->connect_ind.interval = sys_cpu_to_le16(lll_conn->interval);
 	pdu_tx->connect_ind.latency = sys_cpu_to_le16(lll_conn->latency);

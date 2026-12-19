@@ -1,0 +1,137 @@
+# bsim check of zephyr#130179: does a dual-role, ZMK-central-shaped DUT with a
+# 7.5 ms split link fail host connections (0x3e) when the host's CONNECT_IND
+# has a 15 ms interval, 10 ms window and 7.5 ms offset, and does the PR fix it?
+# Arms: stock = ll_sw's own CONNECT_IND (1-2 unit window); aN = 10 ms window at
+# 7.5 ms offset with the host's first packet N us into it; ctl = no split link.
+# Base: zmkfirmware/zephyr v4.1.0+zmk-fixes (10ba6d0cb38, the PR's test tree).
+name: Conn Establish (zephyr#130179)
+
+on:
+  push:
+    branches:
+      - "bsim-conn-establish-130179"
+  workflow_dispatch:
+
+jobs:
+  arm:
+    name: "${{ matrix.build }} ${{ matrix.arm }}"
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [prj_conf, prj_conf_overlay_pr130179_conf]
+        arm: [stock, a0, a2500, a5000, a7500, a9500, ctl_a9500]
+    container:
+      image: docker.io/zephyrprojectrtos/ci:v0.27.4
+      options: "--entrypoint /bin/bash"
+    env:
+      ZEPHYR_TOOLCHAIN_VARIANT: zephyr
+      BSIM_OUT_PATH: /opt/bsim/
+      BSIM_COMPONENTS_PATH: /opt/bsim/components
+      BOARD: nrf52_bsim
+    steps:
+      - name: Apply container owner mismatch workaround
+        run: git config --global --add safe.directory '*'
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Resolve west topdir
+        run: echo "WEST_TOPDIR=$(realpath "$GITHUB_WORKSPACE/..")" >> "$GITHUB_ENV"
+
+      - name: Cache west modules
+        uses: actions/cache@v5
+        env:
+          cache-name: cache-zephyr-modules
+        with:
+          path: |
+            ${{ env.WEST_TOPDIR }}/modules
+            ${{ env.WEST_TOPDIR }}/tools
+            ${{ env.WEST_TOPDIR }}/bootloader
+          key: ${{ runner.os }}-build-${{ env.cache-name }}-${{ hashFiles('west.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-build-${{ env.cache-name }}-
+            ${{ runner.os }}-build-
+        timeout-minutes: 5
+        continue-on-error: true
+
+      - name: West init + update
+        run: |
+          west init -l . || true
+          west config manifest.group-filter -- +ci,+optional
+          west config --global update.narrow true
+          west update 1> west.update.log 2>&1
+          west forall -c 'git reset --hard HEAD'
+          echo "ZEPHYR_SDK_INSTALL_DIR=/opt/toolchains/zephyr-sdk-$(cat SDK_VERSION)" >> "$GITHUB_ENV"
+
+      - name: Compile
+        shell: bash
+        run: |
+          export ZEPHYR_BASE="${PWD}"
+          source tests/bsim/compile.source
+          if [ "${{ matrix.build }}" = prj_conf ]; then
+            app=tests/bsim/bluetooth/ll/conn_establish compile
+          else
+            app=tests/bsim/bluetooth/ll/conn_establish conf_overlay=overlay_pr130179.conf compile
+          fi
+          wait_for_background_jobs
+          for c in $(find . -path '*conn_establish*' -name .config); do
+            echo "== ${c}"
+            grep -E '^CONFIG_(TEST_PR130179|BT_CTLR_SCHED_ADVANCED|BT_CTLR_LOW_LAT|BT_CTLR_ADV_EXT|BT_CTLR_CHAN_SEL_2)=' "${c}" || true
+          done
+
+      - name: "Run arm, seeds 1-3"
+        shell: bash
+        run: |
+          export ZEPHYR_BASE="${PWD}"
+          export BIN_SUFFIX="${{ matrix.build }}"
+          case "${{ matrix.arm }}" in
+            stock) export WIN_SIZE=0 ;;
+            ctl_a*) export SPLIT=0 WIN_SIZE=8 WIN_OFFSET=6 ANCHOR_US="${{ matrix.arm }}"; ANCHOR_US="${ANCHOR_US#ctl_a}" ;;
+            a*) export WIN_SIZE=8 WIN_OFFSET=6 ANCHOR_US="${{ matrix.arm }}"; ANCHOR_US="${ANCHOR_US#a}" ;;
+          esac
+          export ANCHOR_US
+          run=tests/bsim/bluetooth/ll/conn_establish/tests_scripts/conn_establish_run.sh
+          for seed in 1 2 3; do
+            (SEED=$seed "$run" > "run_s${seed}.log" 2>&1) &
+          done
+          wait
+          cat run_s*.log | tee results.log
+          echo "===== ${{ matrix.build }} ${{ matrix.arm }}"
+          grep '^RESULT' results.log | awk -v tag="${{ matrix.build }} ${{ matrix.arm }}" '
+            { for (i = 1; i <= NF; i++) if (split($i, kv, "=") == 2 && kv[2] ~ /^[0-9]+$/) s[kv[1]] += kv[2] }
+            /COMPLETED/ { done++ }
+            END {
+              miss = s["attempts"] - s["conn_ind_rx"]
+              printf "SUMMARY %s runs_completed=%d attempts=%d ok=%d fail_3e=%d (%.1f%%) end_other=%d create_err=%d conn_ind_rx=%d missed_conn_ind=%d dut_end_3e=%d\n",
+                tag, done, s["attempts"], s["ok"], s["fail_3e"],
+                s["attempts"] ? 100.0 * s["fail_3e"] / s["attempts"] : 0,
+                s["end_other"], s["create_err"], s["conn_ind_rx"], miss, s["dut_end_3e"]
+            }' | tee summary.txt
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conn-establish-${{ matrix.build }}-${{ matrix.arm }}
+          path: |
+            summary.txt
+            results.log
+            run_s*.log
+            /opt/bsim/bin/ce_*.log
+          if-no-files-found: ignore
+
+  summary:
+    needs: arm
+    if: always()
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: conn-establish-*
+      - name: Summary
+        run: cat conn-establish-*/summary.txt | sort -k3,3 -k2,2 | tee -a "$GITHUB_STEP_SUMMARY"
