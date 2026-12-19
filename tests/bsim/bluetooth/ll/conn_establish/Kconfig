@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config TEST_PR130179
+	bool "Apply zephyr#130179 to the controller"
+	help
+	  Compiles in zephyr#130179's peripheral transmit-window and
+	  connectable-advertising yield checks (guarded in lll_conn.c,
+	  lll_adv.c and ull_conn.c).
+
+source "Kconfig.zephyr"
